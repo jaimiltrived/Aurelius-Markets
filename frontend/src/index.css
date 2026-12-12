@@ -1,0 +1,81 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --qp-obsidian: #0b0c0f;
+    --qp-panel: #12141a;
+    --qp-inset: #0e1015;
+    --qp-border: rgba(212, 175, 55, 0.16);
+    --qp-brass: #d4af37;
+    --qp-ivory: #eae6dc;
+  }
+
+  body {
+    background-color: var(--qp-obsidian);
+    color: var(--qp-ivory);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  table,
+  .font-mono {
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+}
+
+/* Classic Institutional Terminal Surface Harmony */
+#root .bg-slate-950 {
+  background-color: #0b0c0f;
+}
+
+#root .bg-slate-950\/90 {
+  background-color: rgba(11, 12, 15, 0.94);
+}
+
+#root .bg-slate-950\/70,
+#root .bg-slate-950\/60 {
+  background-color: #0e1015;
+}
+
+#root .bg-slate-900\/70,
+#root .bg-slate-900 {
+  background-color: #13151b;
+}
+
+#root .border-slate-800 {
+  border-color: #262933;
+}
+
+#root .border-slate-800\/80 {
+  border-color: rgba(38, 41, 51, 0.85);
+}
+
+#root .rounded-xl {
+  border-radius: 6px;
+}
+
+#root .rounded-lg {
+  border-radius: 4px;
+}
+
+#root h2,
+#root h3 {
+  font-family: Newsreader, Georgia, Cambria, "Times New Roman", serif;
+  letter-spacing: -0.01em;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0b0c0f;
+}
+::-webkit-scrollbar-thumb {
+  background: #303440;
+  border-radius: 2px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #b69440;
+}
