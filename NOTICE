@@ -1,0 +1,18 @@
+Aurelius Markets
+Copyright (c) 2026 jaimiltrived
+
+This software is licensed under the MIT License (see LICENSE).
+
+Third-Party Open-Source Components & Attributions:
+- FastAPI & Starlette (MIT / BSD-3-Clause)
+- SQLAlchemy, Pydantic, HTTPX (MIT / BSD-3-Clause)
+- NumPy, Pandas, SciPy, scikit-learn, hmmlearn, SHAP (BSD-3-Clause / MIT)
+- XGBoost (Apache-2.0) & PyTorch (BSD-3-Clause)
+- PyArrow (Apache-2.0) & yfinance (Apache-2.0)
+- React, Recharts, Lucide React, Tailwind CSS, Vite, TypeScript (MIT / Apache-2.0)
+- Ollama integration for local Llama Vision inference
+
+Market Data & Research Notice:
+Historical OHLCV prices, news headlines, and index feeds fetched via Yahoo Finance
+or external providers remain the property of their respective data owners and are
+used solely for non-commercial educational and quantitative research purposes.

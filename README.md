@@ -5,6 +5,7 @@
 ### Institutional Research, Quantitative Forecasting & MLOps Intelligence Terminal
 
 [![Aurelius Markets MLOps CI](https://github.com/jaimiltrived/Aurelius-Markets/actions/workflows/mlops-ci.yml/badge.svg)](https://github.com/jaimiltrived/Aurelius-Markets/actions/workflows/mlops-ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-d4af37?style=flat-square)](LICENSE)
 ![Python](https://img.shields.io/badge/Python-3.13-c9a24b?style=flat-square&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-10b981?style=flat-square&logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React-TypeScript-38bdf8?style=flat-square&logo=react&logoColor=white)
@@ -195,8 +196,18 @@ npm run build
 │       ├── services/api.ts          # Typed REST client
 │       └── utils/currency.ts        # Native INR (₹) / USD ($) currency & locale formatter
 ├── docker-compose.yml               # Multi-container deployment with Ollama
+├── LICENSE                          # MIT License (Copyright © 2026 jaimiltrived)
+├── NOTICE                           # Third-party attributions & market data notice
 └── start_app.ps1                    # Local Windows dev launcher
 ```
+
+---
+
+## License & Copyright
+
+Copyright &copy; 2026 **jaimiltrived**.
+
+This project is released under the **MIT License** — see the [LICENSE](LICENSE) file for full license terms and [NOTICE](NOTICE) for third-party open-source attributions.
 
 ---
 
