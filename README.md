@@ -19,6 +19,12 @@
 
 <sub>*Live screenshot of the Aurelius Markets Institutional v3.0 dashboard analyzing RELIANCE.NS (₹).*</sub>
 
+<br /><br />
+
+<img src="docs/images/aurelius-graph-analysis.png" alt="Aurelius Markets Live Graph Analysis & Llama Multimodal Study" width="100%" />
+
+<sub>*Live screenshot of the Graph Analysis & Llama Multimodal Signal Study (180-session SMA-20/SMA-50 chart + structural geometry).*</sub>
+
 </div>
 
 ---
