@@ -1,0 +1,39 @@
+# Python & Virtual Environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node & Frontend Builds
+node_modules/
+frontend/dist/
+dist/
+*.tsbuildinfo
+
+# Secrets & Environment Variables
+.env
+.env.*
+!.env.example
+
+# Generated Datasets, Databases & Trained Model Artifacts
+data/
+backend/data/
+artifacts/
+*.db
+*.sqlite
+*.sqlite3
+*.pkl
+*.parquet
+
+# Logs & OS Artifacts
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
