@@ -518,3 +518,25 @@ export interface SymbolSearchResponse {
   resolved_ticker: string;
   results: SymbolSearchResult[];
 }
+
+export interface AssetCompareResponse {
+  ticker_a: string;
+  ticker_b: string;
+  currency_a: string;
+  currency_b: string;
+  bars: number;
+  correlation_60d: number;
+  correlation_full: number;
+  beta_a_vs_b: number;
+  return_a_pct: number;
+  return_b_pct: number;
+  alpha_spread_pct: number;
+  vol_a_pct: number;
+  vol_b_pct: number;
+  series: Array<{
+    date: string;
+    index_a: number;
+    index_b: number;
+    spread: number;
+  }>;
+}

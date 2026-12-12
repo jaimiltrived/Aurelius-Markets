@@ -1,17 +1,28 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   AlertOctagon,
   GitBranch,
+  GitCompare,
   Network,
   Scale,
   ShieldAlert,
   Shuffle,
   Sliders,
 } from 'lucide-react';
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { api } from '../services/api';
-import type { V3TerminalResponse } from '../types';
-import { formatPrice } from '../utils/currency';
+import type { AssetCompareResponse, V3TerminalResponse } from '../types';
+import { formatPrice, isIndianTicker } from '../utils/currency';
 
 interface Props {
   data: V3TerminalResponse | null;
@@ -23,6 +34,36 @@ export const V3ResearchTerminal: React.FC<Props> = ({ data }) => {
   const [rateShock, setRateShock] = useState(0.25);
   const [customImpact, setCustomImpact] = useState<number | null>(null);
   const [runningStress, setRunningStress] = useState(false);
+
+  const defaultPeer = data && isIndianTicker(data.ticker) ? '^NSEI' : 'SPY';
+  const [peerInput, setPeerInput] = useState(defaultPeer);
+  const [compareData, setCompareData] = useState<AssetCompareResponse | null>(null);
+  const [comparing, setComparing] = useState(false);
+
+  const loadComparison = useCallback(async (baseSym: string, peerSym: string) => {
+    setComparing(true);
+    try {
+      const res = await api.compareAssets(baseSym, peerSym, 180);
+      setCompareData(res);
+    } catch {
+      setCompareData(null);
+    } finally {
+      setComparing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!data) return;
+    const peer = isIndianTicker(data.ticker)
+      ? data.ticker === '^NSEI'
+        ? 'RELIANCE.NS'
+        : '^NSEI'
+      : data.ticker === 'SPY'
+        ? 'QQQ'
+        : 'SPY';
+    setPeerInput(peer);
+    loadComparison(data.ticker, peer);
+  }, [data?.ticker, loadComparison]);
 
   if (!data) {
     return (
@@ -468,6 +509,143 @@ export const V3ResearchTerminal: React.FC<Props> = ({ data }) => {
             )}
           </div>
         </div>
+      </div>
+
+      {/* Row 5: Head-to-Head Asset & Benchmark Comparator */}
+      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 shadow-lg space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <GitCompare className="h-4 w-4 text-amber-300" />
+            <div>
+              <h3 className="text-sm font-semibold text-white">
+                Head-to-Head Asset &amp; Benchmark Comparator ({data.ticker} vs. {compareData?.ticker_b || peerInput})
+              </h3>
+              <p className="text-xs text-slate-400">
+                180-session aligned Base-100 relative performance, rolling correlation, beta &amp; volatility spread
+              </p>
+            </div>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (peerInput.trim()) loadComparison(data.ticker, peerInput.trim());
+            }}
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {['^NSEI', 'TCS.NS', 'INFY.NS', 'SPY', 'QQQ', 'NVDA'].map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => {
+                  setPeerInput(p);
+                  loadComparison(data.ticker, p);
+                }}
+                className={`rounded border px-2 py-1 text-[11px] font-mono transition ${
+                  (compareData?.ticker_b || peerInput) === p
+                    ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                    : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {p}
+              </button>
+            ))}
+            <input
+              type="text"
+              value={peerInput}
+              onChange={(e) => setPeerInput(e.target.value)}
+              placeholder="Compare ticker..."
+              className="w-28 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-mono text-white focus:border-amber-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={comparing}
+              className="rounded border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+            >
+              {comparing ? '...' : 'Compare'}
+            </button>
+          </form>
+        </div>
+
+        {compareData && compareData.bars > 0 && (
+          <>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-6 text-xs font-mono">
+              <div className="rounded border border-slate-800 bg-slate-950/60 p-2.5">
+                <span className="font-sans text-[11px] text-slate-400">{compareData.ticker_a} 180D</span>
+                <p className={compareData.return_a_pct >= 0 ? 'font-bold text-emerald-400' : 'font-bold text-rose-400'}>
+                  {compareData.return_a_pct >= 0 ? '+' : ''}
+                  {compareData.return_a_pct.toFixed(2)}%
+                </p>
+              </div>
+              <div className="rounded border border-slate-800 bg-slate-950/60 p-2.5">
+                <span className="font-sans text-[11px] text-slate-400">{compareData.ticker_b} 180D</span>
+                <p className={compareData.return_b_pct >= 0 ? 'font-bold text-sky-400' : 'font-bold text-rose-400'}>
+                  {compareData.return_b_pct >= 0 ? '+' : ''}
+                  {compareData.return_b_pct.toFixed(2)}%
+                </p>
+              </div>
+              <div className="rounded border border-slate-800 bg-slate-950/60 p-2.5">
+                <span className="font-sans text-[11px] text-slate-400">Alpha Spread</span>
+                <p className={compareData.alpha_spread_pct >= 0 ? 'font-bold text-emerald-400' : 'font-bold text-rose-400'}>
+                  {compareData.alpha_spread_pct >= 0 ? '+' : ''}
+                  {compareData.alpha_spread_pct.toFixed(2)}%
+                </p>
+              </div>
+              <div className="rounded border border-slate-800 bg-slate-950/60 p-2.5">
+                <span className="font-sans text-[11px] text-slate-400">60D / 180D Corr</span>
+                <p className="font-bold text-amber-200">
+                  {compareData.correlation_60d.toFixed(2)} / {compareData.correlation_full.toFixed(2)}
+                </p>
+              </div>
+              <div className="rounded border border-slate-800 bg-slate-950/60 p-2.5">
+                <span className="font-sans text-[11px] text-slate-400">Beta ({compareData.ticker_a}/{compareData.ticker_b})</span>
+                <p className="font-bold text-slate-200">{compareData.beta_a_vs_b.toFixed(2)}x</p>
+              </div>
+              <div className="rounded border border-slate-800 bg-slate-950/60 p-2.5">
+                <span className="font-sans text-[11px] text-slate-400">Ann. Vol (A / B)</span>
+                <p className="font-bold text-slate-200">
+                  {compareData.vol_a_pct.toFixed(1)}% / {compareData.vol_b_pct.toFixed(1)}%
+                </p>
+              </div>
+            </div>
+
+            <div className="h-60 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={compareData.series} margin={{ top: 10, right: 20, left: 0, bottom: 5 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                  <XAxis dataKey="date" tick={{ fill: '#94a3b8', fontSize: 11 }} minTickGap={40} />
+                  <YAxis domain={['auto', 'auto']} tick={{ fill: '#94a3b8', fontSize: 11 }} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#0f172a',
+                      borderColor: '#334155',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '11px' }} />
+                  <Line
+                    type="monotone"
+                    dataKey="index_a"
+                    stroke="#10b981"
+                    strokeWidth={2}
+                    dot={false}
+                    name={`${compareData.ticker_a} (Base 100)`}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="index_b"
+                    stroke="#d4af37"
+                    strokeWidth={2}
+                    dot={false}
+                    strokeDasharray="4 4"
+                    name={`${compareData.ticker_b} (Base 100)`}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

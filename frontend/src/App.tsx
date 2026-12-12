@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BarChart3, BookOpen, Bot, Compass, Flame, Landmark, Layers, RefreshCw, Search, Activity } from 'lucide-react';
+import { BarChart3, BookOpen, Bot, Compass, Download, Flame, Landmark, Layers, RefreshCw, Search, Activity } from 'lucide-react';
 import { api } from './services/api';
 import type {
   AuditTrailItem,
@@ -14,9 +14,11 @@ import type {
   TelemetryResponse,
   V3TerminalResponse,
 } from './types';
+import { formatPrice } from './utils/currency';
 import { PredictionGauge } from './components/PredictionGauge';
 import { RegimeBanner } from './components/RegimeBanner';
 import { TomorrowFactsCard } from './components/TomorrowFactsCard';
+import { PositionSizerCard } from './components/PositionSizerCard';
 import { DeepIntelligencePanel } from './components/DeepIntelligencePanel';
 import { MarketScreenerPanel } from './components/MarketScreenerPanel';
 import { V3ResearchTerminal } from './components/V3ResearchTerminal';
@@ -198,6 +200,45 @@ export function App() {
     }
   };
 
+  const handleExportMemo = () => {
+    if (!prediction) return;
+    const f = prediction.tomorrow_facts;
+    const ccy = prediction.currency_symbol || '$';
+    const cutoff = prediction.data_cutoff_timestamp.slice(0, 10);
+    const lines = [
+      `# Aurelius Markets — Quantitative Research Memo (${prediction.ticker})`,
+      ``,
+      `- **Generated:** ${new Date().toISOString()}`,
+      `- **Data Cutoff:** ${cutoff} | **Target Session:** ${prediction.target_date.slice(0, 10)}`,
+      `- **Model Version:** ${prediction.model_version} | **Dataset SHA:** ${prediction.dataset_hash}`,
+      `- **Exchange / Currency:** ${prediction.exchange || 'US'} (${ccy})`,
+      ``,
+      `## 1. Next-Day Forecast & Regime`,
+      `- **Signal:** ${prediction.signal_label} (**${(prediction.calibrated_probability * 100).toFixed(1)}%** calibrated, raw ${(prediction.raw_probability * 100).toFixed(1)}%)`,
+      `- **HMM Regime:** ${prediction.regime.label} (${(prediction.regime.confidence * 100).toFixed(1)}% posterior)`,
+      `- **Last Close:** ${formatPrice(prediction.last_close, prediction.ticker, ccy)}`,
+      f ? `- **Tomorrow High / Median / Low:** ${formatPrice(f.predicted_high_price, prediction.ticker, ccy)} / ${formatPrice(f.expected_median_price, prediction.ticker, ccy)} / ${formatPrice(f.predicted_low_price, prediction.ticker, ccy)}` : '',
+      f && f.pivot_point ? `- **Floor Pivot:** ${formatPrice(f.pivot_point, prediction.ticker, ccy)} | **Risk/Reward:** ${f.risk_reward_ratio?.toFixed(2) ?? '1.00'}x` : '',
+      ``,
+      `## 2. Top TreeSHAP Causal Drivers`,
+      ...prediction.top_drivers.slice(0, 6).map((d) => `- **${d.label}**: ${d.shap_value >= 0 ? '+' : ''}${d.shap_value.toFixed(3)} log-odds (${d.impact.toUpperCase()})`),
+      ``,
+      v3Terminal ? `## 3. Conformal & Institutional Risk` : '',
+      v3Terminal ? `- **80% Conformal Range:** ${formatPrice(v3Terminal.uncertainty.conformal_low_price, prediction.ticker, ccy)} – ${formatPrice(v3Terminal.uncertainty.conformal_high_price, prediction.ticker, ccy)}` : '',
+      v3Terminal ? `- **Daily VaR (95%) / ES (95%):** ${v3Terminal.risk_profile.var_95_daily_pct.toFixed(2)}% / ${v3Terminal.risk_profile.expected_shortfall_95_pct.toFixed(2)}%` : '',
+      ``,
+      `*Audit ID: ${prediction.prediction_id} — Aurelius Markets Research Terminal*`,
+    ].filter(Boolean);
+
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Aurelius_${prediction.ticker.replace(/[^A-Za-z0-9._-]/g, '_')}_${cutoff}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="min-h-screen bg-[#0b0c0f] text-[#eae6dc]">
       {/* Classic Top Brass Rule */}
@@ -317,6 +358,17 @@ export function App() {
               <RefreshCw className={`h-3.5 w-3.5 ${retraining ? 'animate-spin' : ''}`} />
               {retraining ? 'Training...' : 'Retrain Ensemble'}
             </button>
+
+            <button
+              type="button"
+              onClick={handleExportMemo}
+              disabled={!prediction}
+              title="Download quantitative Markdown research report"
+              className="inline-flex items-center gap-1.5 rounded border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-40 transition"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export Memo
+            </button>
           </div>
         </div>
 
@@ -383,6 +435,34 @@ export function App() {
             <Layers className="h-3.5 w-3.5" /> MLOps &amp; Drift Studio
           </button>
         </div>
+
+        {/* Live Global & Indian Indices Ticker Tape */}
+        {screener && screener.indices_pulse.length > 0 && (
+          <div className="border-t border-[#1c1e26] bg-[#0e1015]/95">
+            <div className="mx-auto flex max-w-7xl items-center gap-4 overflow-x-auto px-4 py-1.5 sm:px-6 text-[11px] font-mono">
+              <span className="shrink-0 uppercase tracking-widest text-[10px] text-amber-400/90 font-semibold">
+                Market Pulse
+              </span>
+              {screener.indices_pulse.map((idx) => (
+                <button
+                  key={idx.ticker}
+                  type="button"
+                  onClick={() => selectTicker(idx.ticker)}
+                  className={`inline-flex shrink-0 items-center gap-2 rounded px-2 py-0.5 transition hover:bg-stone-800/70 ${
+                    ticker === idx.ticker ? 'bg-amber-500/15 text-amber-200' : 'text-stone-300'
+                  }`}
+                >
+                  <span className="font-sans font-medium text-stone-400">{idx.name}</span>
+                  <span>{formatPrice(idx.last_close, idx.ticker, idx.currency_symbol)}</span>
+                  <span className={idx.change_1d_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                    {idx.change_1d_pct >= 0 ? '+' : ''}
+                    {idx.change_1d_pct.toFixed(2)}%
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </header>
 
       {/* Main Content */}
@@ -415,6 +495,8 @@ export function App() {
                   </div>
 
                   <TomorrowFactsCard prediction={prediction} />
+
+                  <PositionSizerCard prediction={prediction} />
 
                   <ShapWaterfall drivers={prediction.top_drivers} baseValue={prediction.base_value} />
 

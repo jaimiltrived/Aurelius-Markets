@@ -1,4 +1,5 @@
 import type {
+  AssetCompareResponse,
   AuditTrailItem,
   BacktestResponse,
   ChallengerTrainPayload,
@@ -73,6 +74,11 @@ export const api = {
   searchSymbols: (q: string, limit = 8) =>
     fetchJson<SymbolSearchResponse>(
       `${API_BASE}/analytics/search?q=${encodeURIComponent(q)}&limit=${limit}`
+    ),
+
+  compareAssets: (tickerA: string, tickerB: string, days = 180) =>
+    fetchJson<AssetCompareResponse>(
+      `${API_BASE}/analytics/compare?ticker_a=${encodeURIComponent(tickerA)}&ticker_b=${encodeURIComponent(tickerB)}&days=${days}`
     ),
 
   getV3Terminal: (ticker: string) =>

@@ -76,8 +76,8 @@ flowchart LR
 
 | Tab | Capabilities |
 | :--- | :--- |
-| **Tomorrow Prediction & Facts** | Calibrated directional gauge, component disagreement monitor, quantile `High / Low / Median`, Floor Pivot, Risk/Reward ratio, TreeSHAP waterfall, equal-frequency reliability diagram, `PSI` telemetry, smoothed causal `5 bps` walk-forward backtest, and `PredictionAudit` settlement table. |
-| **v3.0 Quant & Risk Lab** | Chronological Meta-Learner reliability card, `80%` Split-Conformal bands, rolling benchmark correlation, factor exposures, EWMA volatility, Historical VaR & Expected Shortfall (`95%` / `99%`), interactive macro shock stress simulator (`Index / VIX / 10Y`), `500`-path Monte Carlo robustness lab, and Knowledge Graph. |
+| **Tomorrow Prediction & Facts** | Calibrated directional gauge, component disagreement monitor, quantile `High / Low / Median`, Floor Pivot, Risk/Reward ratio, **interactive Capital & Risk Position Sizer**, live **Market Pulse ticker strip**, one-click **Markdown Research Memo export**, TreeSHAP waterfall, equal-frequency reliability diagram, `PSI` telemetry, smoothed causal `5 bps` walk-forward backtest, and `PredictionAudit` ledger. |
+| **v3.0 Quant & Risk Lab** | Chronological Meta-Learner reliability card, `80%` Split-Conformal bands, rolling benchmark correlation, factor exposures, EWMA volatility, Historical VaR & Expected Shortfall (`95%` / `99%`), interactive macro shock simulator, `500`-path Monte Carlo lab, **Head-to-Head Asset & Benchmark Comparator (`Base-100`)**, and Knowledge Graph. |
 | **Top Trending & Volume** | Multi-market screener scanning US (`$`) and Indian (`₹`) equities and global indices across momentum score, unusual `20D` volume spike ratios, `RSI-14`, gainers, and losers. |
 | **50Y Graph, News & Book Logic** | Multi-decade secular price study (CAGR, ATH drawdown, 200D SMA), live news & macro headline sentiment, and rules-based synthesis inspired by classic technical & risk frameworks. |
 | **Llama Graph Analyst** | Live 180-session chart PNG capture + quantitative geometry fed to local Ollama (`llama3.2-vision`), backed by deterministic structured commentary offline. |
@@ -176,6 +176,7 @@ docker compose up --build
 | `GET` | `/api/v1/predictions/{ticker}` | Live `T+1` calibrated forecast, High/Low targets, Pivot, Risk/Reward, HMM regime & TreeSHAP drivers |
 | `POST` | `/api/v1/predictions/{ticker}/retrain` | Force fresh walk-forward retrain & persist experiment run |
 | `GET` | `/api/v1/analytics/search?q={query}&limit=8` | Global & Indian equity/index autocomplete and ticker resolution |
+| `GET` | `/api/v1/analytics/compare?ticker_a=...&ticker_b=...` | Head-to-head 180D Base-100 relative performance, correlation, beta & volatility spread |
 | `GET` | `/api/v1/analytics/screener` | Multi-market Top Trending, Unusual Volume, Gainers/Losers & Indices Pulse |
 | `GET` | `/api/v1/analytics/telemetry/{ticker}` | OOF Brier, ECE/MCE, ROC-AUC, quantile reliability curve & rolling Brier telemetry |
 | `GET` | `/api/v1/analytics/backtest/{ticker}` | Net-of-cost (`5 bps`) causal regime-overlay walk-forward backtest vs. Buy & Hold |

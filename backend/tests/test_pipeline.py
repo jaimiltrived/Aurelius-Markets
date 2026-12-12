@@ -238,6 +238,14 @@ def test_fastapi_and_mlops_endpoints():
         assert "risk_reward_ratio" in d_ind["tomorrow_facts"]
         assert d_ind["tomorrow_facts"]["pivot_point"] > 0
 
+        # Head-to-head Asset Comparator
+        r_cmp = client.get("/api/v1/analytics/compare?ticker_a=SPY&ticker_b=QQQ&days=120")
+        assert r_cmp.status_code == 200
+        cmp_data = r_cmp.json()
+        assert cmp_data["bars"] >= 30
+        assert len(cmp_data["series"]) == cmp_data["bars"]
+        assert -1.0 <= cmp_data["correlation_full"] <= 1.0
+
         r_overview = client.get("/api/v1/mlops/models/overview?exchange=ALL")
         assert r_overview.status_code == 200
         assert isinstance(r_overview.json(), list)

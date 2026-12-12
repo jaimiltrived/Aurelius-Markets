@@ -201,3 +201,79 @@ def search_symbols(q: str = "", limit: int = 8):
         "resolved_ticker": resolve_ticker_query(q) if q.strip() else "",
         "results": search_market_symbols(q, limit=limit),
     }
+
+
+@router.get("/compare")
+def compare_assets(ticker_a: str, ticker_b: str = "^NSEI", days: int = 180):
+    """Compare two stocks or indices head-to-head on aligned 180D Base-100 performance, correlation, beta & volatility."""
+    sym_a = normalize_ticker_input(ticker_a)
+    sym_b = normalize_ticker_input(ticker_b)
+    df_a, _ = fetch_market_data(sym_a, period="2y")
+    df_b, _ = fetch_market_data(sym_b, period="2y")
+
+    joined = pd.concat(
+        [df_a["Close"].rename("a"), df_b["Close"].rename("b")],
+        axis=1,
+        sort=False,
+    ).dropna().tail(max(30, min(days, 500)))
+
+    if len(joined) < 10:
+        return {
+            "ticker_a": sym_a,
+            "ticker_b": sym_b,
+            "currency_a": infer_currency(sym_a)[1],
+            "currency_b": infer_currency(sym_b)[1],
+            "bars": 0,
+            "correlation_60d": 0.0,
+            "correlation_full": 0.0,
+            "beta_a_vs_b": 1.0,
+            "return_a_pct": 0.0,
+            "return_b_pct": 0.0,
+            "alpha_spread_pct": 0.0,
+            "vol_a_pct": 0.0,
+            "vol_b_pct": 0.0,
+            "series": [],
+        }
+
+    rets = joined.pct_change().dropna()
+    corr_full = float(rets["a"].corr(rets["b"])) if len(rets) > 5 else 0.0
+    corr_60 = float(rets["a"].tail(60).corr(rets["b"].tail(60))) if len(rets) >= 20 else corr_full
+    var_b = float(rets["b"].var())
+    beta = float(rets["a"].cov(rets["b"]) / var_b) if var_b > 1e-12 else 1.0
+
+    base_a = float(joined["a"].iloc[0])
+    base_b = float(joined["b"].iloc[0])
+    norm_a = (joined["a"] / max(1e-6, base_a)) * 100.0
+    norm_b = (joined["b"] / max(1e-6, base_b)) * 100.0
+
+    ret_a_pct = float((norm_a.iloc[-1] / 100.0 - 1.0) * 100.0)
+    ret_b_pct = float((norm_b.iloc[-1] / 100.0 - 1.0) * 100.0)
+    vol_a_pct = float(rets["a"].std() * np.sqrt(252) * 100.0)
+    vol_b_pct = float(rets["b"].std() * np.sqrt(252) * 100.0)
+
+    series = [
+        {
+            "date": pd.Timestamp(idx).strftime("%Y-%m-%d"),
+            "index_a": round(float(va), 2),
+            "index_b": round(float(vb), 2),
+            "spread": round(float(va - vb), 2),
+        }
+        for idx, va, vb in zip(joined.index, norm_a, norm_b)
+    ]
+
+    return {
+        "ticker_a": sym_a,
+        "ticker_b": sym_b,
+        "currency_a": infer_currency(sym_a)[1],
+        "currency_b": infer_currency(sym_b)[1],
+        "bars": len(joined),
+        "correlation_60d": round(0.0 if np.isnan(corr_60) else corr_60, 3),
+        "correlation_full": round(0.0 if np.isnan(corr_full) else corr_full, 3),
+        "beta_a_vs_b": round(0.0 if np.isnan(beta) else beta, 2),
+        "return_a_pct": round(ret_a_pct, 2),
+        "return_b_pct": round(ret_b_pct, 2),
+        "alpha_spread_pct": round(ret_a_pct - ret_b_pct, 2),
+        "vol_a_pct": round(vol_a_pct, 2),
+        "vol_b_pct": round(vol_b_pct, 2),
+        "series": series,
+    }
