@@ -15,9 +15,9 @@
 
 <br />
 
-<img src="docs/images/aurelius-terminal-showcase.jpg" alt="Aurelius Markets Institutional Research Terminal Showcase" width="100%" />
+<img src="docs/images/aurelius-dashboard.png" alt="Aurelius Markets Live Institutional Research Dashboard" width="100%" />
 
-<sub>*Illustrative showcase of the Aurelius Markets Classic Institutional v3.0 terminal aesthetic (`RELIANCE.NS` ₹ / `NIFTY 50` ₹ / `SPY` $).*</sub>
+<sub>*Live screenshot of the Aurelius Markets Institutional v3.0 dashboard analyzing RELIANCE.NS (₹).*</sub>
 
 </div>
 
