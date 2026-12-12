@@ -2,7 +2,7 @@
 
 # Aurelius Markets
 
-### Institutional Research, Quantitative Forecasting & MLOps Intelligence Terminal
+### Institutional Equity Research, Probabilistic Forecasting & Autonomous MLOps Terminal
 
 [![Aurelius Markets MLOps CI](https://github.com/jaimiltrived/Aurelius-Markets/actions/workflows/mlops-ci.yml/badge.svg)](https://github.com/jaimiltrived/Aurelius-Markets/actions/workflows/mlops-ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-d4af37?style=flat-square)](LICENSE)
@@ -10,31 +10,48 @@
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-10b981?style=flat-square&logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React-TypeScript-38bdf8?style=flat-square&logo=react&logoColor=white)
 ![ML Stack](https://img.shields.io/badge/ML-XGBoost%20%7C%20HistGB%20%7C%20PyTorch%20GRU-d4af37?style=flat-square)
-![Explainability](https://img.shields.io/badge/XAI-TreeSHAP%20%7C%20Gaussian%20HMM-8b5cf6?style=flat-square)
-
-*Probabilistic Next-Day Equity & Index Forecasting · Conformal Risk · India (`₹`) & Global (`$`) Coverage · Multimodal Llama Vision · Champion/Challenger MLOps*
+![Markets](https://img.shields.io/badge/Markets-India%20NSE%2FBSE%20(%E2%82%B9)%20%7C%20US%20(%24)-10b981?style=flat-square)
 
 <br />
 
-<img src="docs/images/aurelius-dashboard.png" alt="Aurelius Markets Live Institutional Research Dashboard" width="100%" />
+> *"AI estimates what may move tomorrow. Quantitative calibration verifies whether the probability means something empirically. Conformal risk measures downside exposure. Autonomous MLOps proves whether the model can still be trusted."*
 
-<sub>*Live screenshot of the Aurelius Markets Institutional v3.0 dashboard analyzing RELIANCE.NS (₹).*</sub>
+<br />
 
-<br /><br />
-
-<img src="docs/images/aurelius-graph-analysis.png" alt="Aurelius Markets Live Graph Analysis & Llama Multimodal Study" width="100%" />
-
-<sub>*Live screenshot of the Graph Analysis & Llama Multimodal Signal Study (180-session SMA-20/SMA-50 chart + structural geometry).*</sub>
+[Live Previews](#live-terminal-previews) &nbsp;&bull;&nbsp; [Why Aurelius](#what-sets-aurelius-markets-apart) &nbsp;&bull;&nbsp; [Architecture](#system-architecture) &nbsp;&bull;&nbsp; [Capabilities](#core-research-terminal) &nbsp;&bull;&nbsp; [Quick Start](#quick-start) &nbsp;&bull;&nbsp; [API Reference](#api-reference)
 
 </div>
 
 ---
 
-## Overview
+## Live Terminal Previews
 
-**Aurelius Markets** is a full-stack quantitative financial research and MLOps platform built to answer not just *"Will an asset move up or down tomorrow?"*, but **"Why does the model expect this move, how calibrated is the probability, what is the downside risk, and can every prediction be reproduced and audited?"**
+### 1. Tomorrow Prediction, Quantile Targets & TreeSHAP Diagnostics (`RELIANCE.NS · ₹`)
+<img src="docs/images/aurelius-dashboard.png" alt="Aurelius Markets Live Institutional Research Dashboard" width="100%" />
 
-It combines a **purged walk-forward hybrid ensemble** (`XGBoost` + `HistGradientBoosting` + `PyTorch Temporal GRU`), **variance-preserving logit Platt / Isotonic calibration**, **3-state causal Gaussian HMM regime detection**, **TreeSHAP feature attributions**, **v3.0 Quantitative & Conformal Risk analytics**, **50-year secular studies**, **Ollama Llama Vision chart reasoning**, and a full **Champion/Challenger model registry**.
+- **Calibrated Signal & Abstention Gate**: Displays calibrated `T+1` probability, raw ensemble output (`XGBoost`, `HistGB`, `PyTorch GRU`), anomaly z-score, and automatic `ABSTAIN / LOW EDGE` gating when conviction or model agreement is weak.
+- **Actionable Market Figures**: Quantile `Tomorrow Predicted High / Low / Median` ($L_{t+1} \le C_{t+1} \le H_{t+1}$), `80%` P10–P90 tail close range, **Floor Pivot**, **Tomorrow Risk / Reward Ratio**, **3-State Gaussian HMM Regime**, and human-readable **TreeSHAP log-odds** drivers.
+
+<br />
+
+### 2. Multimodal Graph Analysis & Structural Price Study (`Llama Vision + Quantitative Geometry`)
+<img src="docs/images/aurelius-graph-analysis.png" alt="Aurelius Markets Live Graph Analysis & Llama Multimodal Study" width="100%" />
+
+- **180-Session Technical Chart & Geometry**: Tracks `Close`, `SMA-20`, `SMA-50`, 20-day Support & Resistance channels, slope per day, Bollinger bandwidth, and `5d/60d` volume ratios in native `₹` or `$`.
+- **Multimodal & Offline Fallback Analyst**: Captures the live chart SVG/PNG for local **Ollama (`llama3.2-vision`)** interpretation or switches automatically to deterministic quantitative synthesis when offline.
+
+---
+
+## What Sets Aurelius Markets Apart
+
+| Engineering Dimension | Typical Retail ML Demo | Aurelius Markets Institutional Terminal |
+| :--- | :--- | :--- |
+| **Temporal Integrity** | Random row splits with lookahead leakage | **Purged & embargoed walk-forward CV** (`embargo_days=5`) + cross-market US/India session lag alignment |
+| **Probability Trust** | Uncalibrated raw softmax scores | **Logit Platt & Isotonic calibration**, equal-frequency quantile reliability curves, ECE/MCE & **Abstention engine** |
+| **Price Projections** | Point regression ignoring high/low bounds | **Quantile targets** (`P10`, `P50`, `P90`, `High`, `Low`) enforcing $L_{t+1} \le C_{t+1} \le H_{t+1}$ + Split-Conformal bands |
+| **India & Global Support** | Single `$` currency or failed `.NS` searches | **India-first NSE/BSE resolution** (`RELIANCE.NS`, `TCS.NS`, `BEL.NS`, `^NSEI`, `^CNXIT` in `₹`) + global Yahoo search (`$`) |
+| **Explainability** | Opaque black-box verdict | **Exact TreeSHAP** (`f(x) ≈ E[f(X)] + Σ SHAP`) + 50Y secular context + News sentiment + Finance book logic |
+| **Production MLOps** | Static `.pkl` files with no audit | **Champion / Challenger / Archived registry**, SHA-256 lineage, `PSI` / `KS` drift monitoring & T+1 outcome settlement |
 
 ---
 
@@ -42,134 +59,149 @@ It combines a **purged walk-forward hybrid ensemble** (`XGBoost` + `HistGradient
 
 ```mermaid
 flowchart LR
-    A["Point-in-Time Market & Macro Data\n(NSE/BSE ₹ · US $ · VIX · 10Y · HYG/IEF)"] --> B["24 Causal Features &\nCross-Market Session Alignment"]
+    A["Point-in-Time Market & Macro Data\n(NSE/BSE ₹ · US $ · SPY · ^VIX · ^TNX · HYG/IEF)"] --> B["24 Causal Features &\nCross-Market Session Alignment"]
     B --> C["Purged Walk-Forward Ensemble\n(XGBoost + HistGB + PyTorch GRU)"]
-    B --> D["3-State Causal Gaussian HMM\n(Regime Probabilities)"]
+    B --> D["3-State Causal Gaussian HMM\n(Filtered Regime Posteriors)"]
     C --> E["Variance-Preserving Calibrator\n& Quantile High/Low Targets"]
     D --> E
-    E --> F["TreeSHAP Explainability &\nSplit-Conformal Uncertainty"]
+    E --> F["TreeSHAP Attribution &\nSplit-Conformal Uncertainty"]
     E --> G["v3.0 Quant, Risk & Strategy Lab\n(VaR · ES · Stress Tests · Monte Carlo)"]
-    F --> H["Ollama Llama Vision Analyst\n(Chart Geometry + Evidence Synthesis)"]
+    F --> H["Ollama Llama Vision Analyst\n(Chart PNG + Evidence Synthesis)"]
     E --> I["Immutable Audit & MLOps Studio\n(Champion Registry · PSI/KS Drift · Settle)"]
 ```
 
 ---
 
-## Key Capabilities
+## Core Research Terminal
 
-| Module | What It Delivers |
+| Tab | Capabilities |
 | :--- | :--- |
-| **Smart Global & India Search** | Live autocomplete & direct API resolution (`normalize_ticker_input`) across Indian NSE/BSE (`₹`) stocks & indices (`RELIANCE.NS`, `TCS.NS`, `HDFCBANK.NS`, `INFY.NS`, `BEL.NS`, `HAL.NS`, `^NSEI`, `^BSESN`, `^NSEBANK`, `^CNXIT`) and US/Global (`$`) tickers (`SPY`, `QQQ`, `NVDA`, `AAPL`, `TSLA`, `^GSPC`, `^IXIC`, and arbitrary listings). |
-| **Tomorrow Prediction & Facts** | Calibrated `T+1` directional probability with abstention gating, structural quantile High / Low / Median targets ($L_{t+1} \le C_{t+1} \le H_{t+1}$), Floor Pivot, Tomorrow Risk/Reward ratio, causal TreeSHAP log-odds reasons, and smoothed walk-forward backtest net of `5 bps` costs. |
-| **v3.0 Quant & Risk Lab** | Chronological Meta-Learner comparison, Split-Conformal prediction intervals, rolling correlations, EWMA volatility, Historical VaR & Expected Shortfall (`95%` / `99%`), interactive macro shock simulator, `500`-path Monte Carlo robustness lab, and dynamic Financial Knowledge Graph. |
-| **Top Trending & Volume Pulse** | Multi-market screener ranking US (`$`) and Indian (`₹`) equities and global indices by momentum, unusual `20D` volume spike ratios, RSI-14, gainers, and losers. |
-| **50Y Graph, News & Book Logic** | Long-horizon CAGR, ATH drawdown, and 200D SMA secular analysis paired with live news/current affairs sentiment and quantitative checks against classic technical & risk rules. |
-| **Llama Graph Analyst** | Extracts price-channel & MA stack geometry and captures chart PNGs for multimodal local Ollama (`llama3.2-vision`) interpretation, with a deterministic quantitative fallback when offline. |
-| **MLOps & Drift Studio** | **Indian (`₹`) & Global (`$`) Champion Models Hub**, `Champion / Challenger / Archived` lineage with SHA-256 dataset & config hashes, one-click `Auto-Optimize` Brier search, `PSI` / `KS` drift monitoring, controlled rollback, and batch `Settle All Outcomes`. |
+| **Tomorrow Prediction & Facts** | Calibrated directional gauge, component disagreement monitor, quantile `High / Low / Median`, Floor Pivot, Risk/Reward ratio, TreeSHAP waterfall, equal-frequency reliability diagram, `PSI` telemetry, smoothed causal `5 bps` walk-forward backtest, and `PredictionAudit` settlement table. |
+| **v3.0 Quant & Risk Lab** | Chronological Meta-Learner reliability card, `80%` Split-Conformal bands, rolling benchmark correlation, factor exposures, EWMA volatility, Historical VaR & Expected Shortfall (`95%` / `99%`), interactive macro shock stress simulator (`Index / VIX / 10Y`), `500`-path Monte Carlo robustness lab, and Knowledge Graph. |
+| **Top Trending & Volume** | Multi-market screener scanning US (`$`) and Indian (`₹`) equities and global indices across momentum score, unusual `20D` volume spike ratios, `RSI-14`, gainers, and losers. |
+| **50Y Graph, News & Book Logic** | Multi-decade secular price study (CAGR, ATH drawdown, 200D SMA), live news & macro headline sentiment, and rules-based synthesis inspired by classic technical & risk frameworks. |
+| **Llama Graph Analyst** | Live 180-session chart PNG capture + quantitative geometry fed to local Ollama (`llama3.2-vision`), backed by deterministic structured commentary offline. |
+| **MLOps & Drift Studio** | **Indian (`₹`) & Global (`$`) Champion Models Hub**, custom Challenger hyperparameter trainer, one-click `Auto-Optimize` Brier search, `PSI` + Kolmogorov-Smirnov (`ks_2samp`) drift matrix, governed promotion/rollback, and global `Settle All Outcomes`. |
 
 ---
 
-## India (`₹`) & Global (`$`) Market Intelligence
+## India (`₹`) & Global (`$`) Market Coverage
 
-- **Native Currency & Locale Formatting**: Automatically detects Indian NSE/BSE equities and indices (`.NS`, `.BO`, `^NSE*`, `^BSE*`, `^CNX*`, `^INDIAVIX`) in `INR (₹)` with `en-IN` grouping and US/global assets in `USD ($)` with `en-US` formatting.
-- **India-First Symbol Resolution**: Prioritizes primary NSE/BSE rupee listings over NYSE ADR duplicates (`INFY.NS` over `INFY`, `DRREDDY.NS` over `RDY`, `BEL.NS` over futures) when searching company names.
-- **Pre-Trained Champion Universe (`train_all.py`)**: Includes `RELIANCE.NS`, `TCS.NS`, `HDFCBANK.NS`, `INFY.NS`, `ICICIBANK.NS`, `SBIN.NS`, `M&M.NS`, `BHARTIARTL.NS`, `ITC.NS`, `LT.NS`, `BEL.NS`, `HAL.NS`, `ETERNAL.NS`, `^NSEI`, `^BSESN`, `^NSEBANK`, `^CNXIT`, plus `SPY`, `QQQ`, `NVDA`, `AAPL`, `TSLA`, `^GSPC`, and `^IXIC`.
+- **Smart Autocomplete & Direct API Resolution**: Type company names, indices, or exchange tickers (`"Reliance"`, `"Nifty IT"`, `"BEL"`, `"HAL"`, `"Dr Reddy"`, `"HDFC Bank"`, `"Zomato"`, `"Nvidia"`, `"PLTR"`) in the header search bar or hit REST endpoints directly (`/api/v1/predictions/reliance`) — `normalize_ticker_input` resolves bare aliases and prioritizes primary `.NS` / `.BO` rupee listings ahead of NYSE ADRs.
+- **Short-History Asset Support**: Adaptive walk-forward splits cleanly train and calibrate newer listings down to `60` daily bars without failing out-of-fold validation.
+- **Pre-Trained Champion Universe (`train_all.py`)**:
+  - **India (`₹`)**: `RELIANCE.NS`, `TCS.NS`, `HDFCBANK.NS`, `INFY.NS`, `ICICIBANK.NS`, `SBIN.NS`, `M&M.NS`, `BHARTIARTL.NS`, `ITC.NS`, `LT.NS`, `BEL.NS`, `HAL.NS`, `ETERNAL.NS`, `^NSEI`, `^BSESN`, `^NSEBANK`, `^CNXIT`
+  - **US & Global (`$`)**: `SPY`, `QQQ`, `NVDA`, `AAPL`, `TSLA`, `^GSPC`, `^IXIC` *(plus any Yahoo Finance ticker on demand)*
+
+<details>
+<summary><strong>Inspect the 24 Strictly Causal Features & Target Invariants</strong></summary>
+
+- **Price Returns & Volatility (`8`)**: `ret_1d`, `ret_5d`, `ret_10d`, `ret_21d`, `vol_5d`, `vol_21d`, `vol_ratio`, `parkinson_vol_10d`
+- **Momentum & Mean Reversion (`5`)**: `rsi_14`, `macd_hist`, `bb_zscore_20`, `dist_sma_20`, `dist_sma_50`
+- **Volume & Microstructure (`5`)**: `volume_zscore_20`, `intraday_range_pct`, `overnight_gap_pct`, `clv_close_loc`, `obv_slope_10d`
+- **Cross-Asset & Macro Alignment (`6`)**: `rel_ret_5d_vs_spy`, `rel_ret_21d_vs_spy`, `vix_level`, `vix_change_5d`, `tnx_change_5d`, `credit_ratio_5d` *(aligned with exchange-aware session lag so US close at `t` never leaks into same-day NSE close)*
+- **Structural Target Invariant**: Every live High/Low/Median projection enforces $L_{t+1} \le C_{t+1} \le H_{t+1}$ and volatility-normalized transaction hurdle (`max(5 bps, 0.10 * daily_vol)`).
+
+</details>
 
 ---
 
 ## Quick Start
 
-### Prerequisites
-- **Python 3.13** (with virtual environment recommended)
-- **Node.js 20+** and **npm**
-- *(Optional)* **Ollama** with `llama3.2-vision` for multimodal chart analysis
-
-### 1. Backend Setup
+### 1. Backend Setup (FastAPI + ML Pipeline)
 ```bash
 cd backend
 python -m venv .venv
 ```
-**Activate & install dependencies:**
+
+<details open>
+<summary><strong>Windows PowerShell</strong></summary>
+
 ```powershell
-# Windows PowerShell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe run_backend.py
 ```
+
+</details>
+
+<details>
+<summary><strong>macOS / Linux</strong></summary>
+
 ```bash
-# macOS / Linux
 source .venv/bin/activate
 pip install -r requirements.txt
 python run_backend.py
 ```
-> Backend API serves at `http://127.0.0.1:8000` (Swagger docs at `http://127.0.0.1:8000/docs`).
 
-### 2. *(Optional)* Pre-Train the Indian & US Champion Models
-```bash
-cd backend
-python train_all.py
-# Or target specific tickers:
-python train_all.py RELIANCE.NS INFY.NS ^NSEI NVDA SPY
-```
+</details>
 
-### 3. Frontend Setup
+> FastAPI serves at `http://127.0.0.1:8000` (interactive OpenAPI docs at `http://127.0.0.1:8000/docs`).
+
+### 2. Frontend Setup (React + Vite + TypeScript)
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
-> Dashboard opens at `http://localhost:5173`.
+> Terminal opens at `http://localhost:5173`.
 
-### 4. *(Optional)* Enable Local Llama Vision
+### 3. Pre-Train Champions & Optional Local Llama Vision
 ```bash
+# Optional: pre-train all 24 US & Indian Champion models into SQLite registry
+cd backend
+python train_all.py
+
+# Optional: enable local multimodal chart vision via Ollama
 ollama pull llama3.2-vision
 ollama serve
 ```
 
-### 5. One-Command Windows Launch & Docker Compose
+### 4. One-Command Windows Launch & Docker Compose
 ```powershell
-# Windows (starts backend + Vite dev server)
+# Launch backend + Vite dev server on Windows
 .\start_app.ps1
 ```
 ```bash
-# Full stack via Docker Compose (Backend + Frontend + Ollama)
+# Or start full stack + Ollama container via Docker Compose
 docker compose up --build
 ```
 
 ---
 
-## Core API Endpoints
+## API Reference
 
-| Method | Endpoint | Purpose |
+| Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/v1/predictions/{ticker}` | Live `T+1` calibrated prediction, High/Low targets, Pivot, Risk/Reward, HMM regime & TreeSHAP drivers |
-| `POST` | `/api/v1/predictions/{ticker}/retrain` | Force fresh walk-forward retrain & record experiment run |
-| `GET` | `/api/v1/analytics/search?q={query}` | Global & Indian equity/index autocomplete & ticker resolution |
+| `GET` | `/health` | Service readiness & configuration probe |
+| `GET` | `/api/v1/predictions/{ticker}` | Live `T+1` calibrated forecast, High/Low targets, Pivot, Risk/Reward, HMM regime & TreeSHAP drivers |
+| `POST` | `/api/v1/predictions/{ticker}/retrain` | Force fresh walk-forward retrain & persist experiment run |
+| `GET` | `/api/v1/analytics/search?q={query}&limit=8` | Global & Indian equity/index autocomplete and ticker resolution |
 | `GET` | `/api/v1/analytics/screener` | Multi-market Top Trending, Unusual Volume, Gainers/Losers & Indices Pulse |
 | `GET` | `/api/v1/analytics/telemetry/{ticker}` | OOF Brier, ECE/MCE, ROC-AUC, quantile reliability curve & rolling Brier telemetry |
-| `GET` | `/api/v1/analytics/backtest/{ticker}` | Cost-aware (`5 bps`) causal walk-forward strategy equity curve vs. Buy & Hold |
-| `GET` | `/api/v1/analytics/deep-intelligence/{ticker}` | 50Y secular study, news/current affairs sentiment & book-logic synthesis |
-| `GET` | `/api/v1/v3/terminal/{ticker}` | Conformal uncertainty, quant correlations, VaR/ES, Monte Carlo & Knowledge Graph |
-| `POST` | `/api/v1/v3/risk/stress-test` | Custom index, VIX & 10Y Treasury rate shock stress simulation |
+| `GET` | `/api/v1/analytics/backtest/{ticker}` | Net-of-cost (`5 bps`) causal regime-overlay walk-forward backtest vs. Buy & Hold |
+| `GET` | `/api/v1/analytics/deep-intelligence/{ticker}` | 50-year secular study, news sentiment & finance book-logic synthesis |
+| `GET` | `/api/v1/v3/terminal/{ticker}` | Conformal intervals, quant correlations, VaR/ES, Monte Carlo lab & Knowledge Graph |
+| `POST` | `/api/v1/v3/risk/stress-test` | Custom index, VIX & 10Y Treasury yield shock scenario test |
 | `GET` | `/api/v1/mlops/models/overview?exchange=INDIA\|US\|ALL` | Registered Champion models hub with live predictions & `₹`/`$` currency metadata |
-| `POST` | `/api/v1/mlops/train-challenger/{ticker}` | Train & evaluate custom Challenger configuration |
-| `POST` | `/api/v1/mlops/auto-optimize/{ticker}` | Run multi-candidate walk-forward Brier optimization |
-| `POST` | `/api/v1/mlops/promote/{version_id}` / `rollback/{ticker}` | Governed Champion promotion & safe rollback |
-| `GET` | `/api/v1/mlops/drift/{ticker}` | Per-feature PSI & KS (`ks_2samp`) distribution drift matrix |
-| `POST` | `/api/v1/mlops/llama/analyze-graph` | Multimodal Llama Vision / quantitative graph commentary |
-| `GET` / `POST` | `/api/v1/audit` · `/api/v1/audit/settle` | Immutable prediction audit ledger & T+1 outcome settlement |
+| `POST` | `/api/v1/mlops/train-challenger/{ticker}` | Train & benchmark custom Challenger ensemble configuration |
+| `POST` | `/api/v1/mlops/auto-optimize/{ticker}` | Multi-candidate walk-forward Brier hyperparameter search |
+| `POST` | `/api/v1/mlops/promote/{version_id}` / `rollback/{ticker}` | Governed Champion promotion & rollback preserving audit lineage |
+| `GET` | `/api/v1/mlops/drift/{ticker}` | Per-feature `PSI` and Kolmogorov-Smirnov (`ks_2samp`) distribution drift matrix |
+| `POST` | `/api/v1/mlops/llama/analyze-graph` | Multimodal Llama Vision or quantitative graph synthesis |
+| `GET` / `POST` | `/api/v1/audit` &middot; `/api/v1/audit/settle` | Immutable `PredictionAudit` ledger & single/global `T+1` outcome settlement |
 
 ---
 
-## Verification & Quality Gates
+## Automated Verification & CI
 
-The test suite verifies strict point-in-time future-perturbation invariance, OHLCV structural checks, causal HMM state filtering, feature drift statistics, FastAPI & MLOps contracts, short-history asset training, and calibration dispersion:
+Every push and pull request runs automated checks via [mlops-ci.yml](.github/workflows/mlops-ci.yml) verifying zero lookahead invariance, OHLCV structural gates, causal HMM filtering, drift detection, India-first search, calibration dispersion, active backtesting, and production frontend compilation:
 
 ```bash
-# Backend unit & integration tests (pytest)
+# Backend regression suite (pytest)
 cd backend
 python -m pytest -v
 
-# Frontend TypeScript & production build
+# Frontend TypeScript check & Vite bundle
 cd ../frontend
 npm run build
 ```
@@ -180,22 +212,22 @@ npm run build
 
 ```text
 ├── .github/workflows/mlops-ci.yml   # GitHub Actions CI (pytest + Vite build)
-├── docs/images/                     # Terminal showcase visual assets
+├── docs/images/                     # Real live dashboard & graph analysis screenshots
 ├── backend/
 │   ├── app/
 │   │   ├── api/v1/endpoints/        # Predictions, Audit, Analytics/Search, v3 Research, MLOps
-│   │   ├── core/                    # Config & SQLAlchemy database engine
-│   │   ├── ml/                      # Data pipeline, features, XGB/HGB/GRU, calibration, HMM, SHAP, risk
+│   │   ├── core/                    # Settings & SQLAlchemy setup
+│   │   ├── ml/                      # Data pipeline, 24 features, XGB/HGB/GRU, calibration, HMM, SHAP, risk
 │   │   └── models/                  # ORM audit/registry models & Pydantic contracts
-│   ├── tests/test_pipeline.py       # Automated leakage, search, calibration & API test suite
-│   ├── train_all.py                 # Champion batch training script
+│   ├── tests/test_pipeline.py       # Leakage, search, calibration, backtest & API tests
+│   ├── train_all.py                 # US & Indian Champion batch trainer
 │   └── run_backend.py               # FastAPI / Uvicorn launcher
 ├── frontend/
 │   └── src/
-│       ├── components/              # Institutional terminal panels & interactive charts
-│       ├── services/api.ts          # Typed REST client
+│       ├── components/              # Classic institutional panels & Recharts visualizations
+│       ├── services/api.ts          # Typed REST API client
 │       └── utils/currency.ts        # Native INR (₹) / USD ($) currency & locale formatter
-├── docker-compose.yml               # Multi-container deployment with Ollama
+├── docker-compose.yml               # Multi-container stack with Ollama
 ├── LICENSE                          # MIT License (Copyright © 2026 jaimiltrived)
 ├── NOTICE                           # Third-party attributions & market data notice
 └── start_app.ps1                    # Local Windows dev launcher
@@ -207,10 +239,8 @@ npm run build
 
 Copyright &copy; 2026 **jaimiltrived**.
 
-This project is released under the **MIT License** — see the [LICENSE](LICENSE) file for full license terms and [NOTICE](NOTICE) for third-party open-source attributions.
-
----
+Released under the **MIT License** — see [LICENSE](LICENSE) for full terms and [NOTICE](NOTICE) for third-party open-source attributions.
 
 ## Research Disclaimer
 
-Aurelius Markets is an educational and quantitative financial research platform. All forecasts, probability estimates, conformal ranges, and simulated backtests are for research purposes only and do not constitute investment advice.
+Aurelius Markets is an educational and quantitative financial research platform. All probability estimates, price intervals, and simulated walk-forward backtests are strictly for quantitative research purposes and do not constitute financial or investment advice.
