@@ -1,0 +1,127 @@
+name: Release & Publish Packages
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v3.1.0)"
+        required: true
+        default: "v3.1.0"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  verify-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install & test backend
+        run: |
+          cd backend
+          pip install -r requirements.txt
+          python -m pytest -v
+
+      - name: Set up Node 22 & build frontend bundle
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build & archive frontend distribution
+        run: |
+          cd frontend
+          npm ci
+          npm run build
+          tar -czf ../aurelius-markets-frontend-dist.tar.gz -C dist .
+          cd ..
+          sha256sum aurelius-markets-frontend-dist.tar.gz > SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          cat << EOF > release_notes.md
+          ## Aurelius Markets ${TAG_NAME}
+
+          Institutional Equity Research, Probabilistic Forecasting & Autonomous MLOps Terminal covering **Indian NSE/BSE (`₹`)** and **Global/US (`$`)** markets.
+
+          ### Highlights
+          - **India (`₹`) & Global (`$`) Market Coverage**: Live-trained Champion ensembles across 17 Indian equities/indices (`RELIANCE.NS`, `TCS.NS`, `HDFCBANK.NS`, `INFY.NS`, `BEL.NS`, `HAL.NS`, `^NSEI`, `^BSESN`, `^NSEBANK`, `^CNXIT`, etc.) and US benchmarks (`SPY`, `QQQ`, `NVDA`, `AAPL`, `TSLA`, `^GSPC`, `^IXIC`).
+          - **Smart Search & Arbitrarily Listed Stocks**: India-first disambiguation (`normalize_ticker_input`) and adaptive walk-forward splits for short-history listings (`>= 60` bars).
+          - **Forecasting, Risk & Research**: Variance-preserving logit Platt / Isotonic calibration, quantile `High / Low / Median` projections, Floor Pivot & Risk/Reward ratio, Tomorrow Position Sizing & Risk Desk, Head-to-Head `Base-100` Asset Comparator, Market Pulse ticker strip, and one-click Markdown Research Memo export.
+          - **Multimodal & MLOps**: Ollama `llama3.2-vision` graph analyst (with quantitative fallback), Champion/Challenger governance, PSI/KS drift telemetry, and batch T+1 outcome settlement.
+          EOF
+
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release upload "${TAG_NAME}" aurelius-markets-frontend-dist.tar.gz SHA256SUMS.txt --clobber
+          else
+            gh release create "${TAG_NAME}" aurelius-markets-frontend-dist.tar.gz SHA256SUMS.txt \
+              --title "Aurelius Markets ${TAG_NAME}" \
+              --notes-file release_notes.md \
+              --generate-notes
+          fi
+
+  publish-packages:
+    needs: verify-and-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set lowercase GHCR owner & image tag
+        id: meta
+        run: |
+          OWNER_LC=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          TAG_NAME="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "owner_lc=${OWNER_LC}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push backend container package
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ steps.meta.outputs.owner_lc }}/aurelius-markets-backend:${{ steps.meta.outputs.tag_name }}
+            ghcr.io/${{ steps.meta.outputs.owner_lc }}/aurelius-markets-backend:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=Aurelius Markets FastAPI + Walk-Forward ML & Risk Engine
+            org.opencontainers.image.licenses=MIT
+
+      - name: Build & push frontend container package
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ steps.meta.outputs.owner_lc }}/aurelius-markets-frontend:${{ steps.meta.outputs.tag_name }}
+            ghcr.io/${{ steps.meta.outputs.owner_lc }}/aurelius-markets-frontend:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=Aurelius Markets Classic Institutional Research Dashboard
+            org.opencontainers.image.licenses=MIT
