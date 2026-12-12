@@ -13,6 +13,12 @@
 
 *Probabilistic Next-Day Equity & Index Forecasting · Conformal Risk · India (`₹`) & Global (`$`) Coverage · Multimodal Llama Vision · Champion/Challenger MLOps*
 
+<br />
+
+<img src="docs/images/aurelius-terminal-showcase.jpg" alt="Aurelius Markets Institutional Research Terminal Showcase" width="100%" />
+
+<sub>*Illustrative showcase of the Aurelius Markets Classic Institutional v3.0 terminal aesthetic (`RELIANCE.NS` ₹ / `NIFTY 50` ₹ / `SPY` $).*</sub>
+
 </div>
 
 ---
@@ -167,6 +173,7 @@ npm run build
 
 ```text
 ├── .github/workflows/mlops-ci.yml   # GitHub Actions CI (pytest + Vite build)
+├── docs/images/                     # Terminal showcase visual assets
 ├── backend/
 │   ├── app/
 │   │   ├── api/v1/endpoints/        # Predictions, Audit, Analytics/Search, v3 Research, MLOps
