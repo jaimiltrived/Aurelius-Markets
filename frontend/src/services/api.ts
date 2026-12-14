@@ -1,23 +1,50 @@
 import type {
+  AnalystQueryResponse,
+  AnalystSessionDetail,
+  AnalystSessionSummary,
   AssetCompareResponse,
   AuditTrailItem,
+  BacktestCompareResponse,
   BacktestResponse,
   ChallengerTrainPayload,
+  DataObservatoryResponse,
   DeepIntelligenceResponse,
+  DigitalTwinCompareResponse,
+  DigitalTwinSimulateResponse,
   FeatureDriftResponse,
+  GlobalEquityBenchmarksResponse,
+  GlobalEquityForecastResponse,
+  GlobalEquityMonitoringResponse,
+  InstitutionalBacktestResponse,
+  SymbolDataIntelligenceResponse,
   LlamaAnalysisResponse,
   LlamaStatusResponse,
   MarketOverviewResponse,
   MarketScreenerResponse,
   ModelOverviewItem,
+  PortfolioRiskResponse,
   PredictionResponse,
   RegistryEntry,
   SymbolSearchResponse,
   TelemetryResponse,
+  UniversalAdapterItem,
+  UniversalEvaluationResponse,
+  UniversalForecastResponse,
   V3TerminalResponse,
 } from '../types';
 
 const API_BASE = '/api/v1';
+const OPERATOR_KEY =
+  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_KEY ||
+  'aurelius-local-admin';
+
+function mutationHeaders(extra?: HeadersInit): HeadersInit {
+  return {
+    'X-API-Key': OPERATOR_KEY,
+    'X-Role': 'mlops_operator',
+    ...(extra || {}),
+  };
+}
 
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, options);
@@ -35,6 +62,7 @@ export const api = {
   retrainModel: (ticker: string) =>
     fetchJson<PredictionResponse>(`${API_BASE}/predictions/${encodeURIComponent(ticker)}/retrain`, {
       method: 'POST',
+      headers: mutationHeaders(),
     }),
 
   getAuditTrail: (ticker: string, limit = 25) =>
@@ -45,7 +73,7 @@ export const api = {
   settlePending: (ticker?: string) =>
     fetchJson<{ settled_count: number; message: string }>(
       `${API_BASE}/audit/settle${ticker ? `?ticker=${encodeURIComponent(ticker)}` : ''}`,
-      { method: 'POST' }
+      { method: 'POST', headers: mutationHeaders() }
     ),
 
   getTelemetry: (ticker: string) =>
@@ -84,6 +112,9 @@ export const api = {
   getV3Terminal: (ticker: string) =>
     fetchJson<V3TerminalResponse>(`${API_BASE}/v3/terminal/${encodeURIComponent(ticker)}`),
 
+  getResearchReportUrl: (ticker: string, format: 'json' | 'markdown', download = true) =>
+    `${API_BASE}/v3/research/report/${encodeURIComponent(ticker)}?format=${format}&download=${download}`,
+
   runCustomStressTest: (payload: {
     ticker: string;
     index_shock_pct: number;
@@ -96,6 +127,92 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  evaluatePortfolioRisk: (payload: {
+    holdings: Array<{ ticker: string; weight: number }>;
+    lookback_days?: number;
+    base_currency?: string;
+    index_shock_pct?: number;
+    vix_change_pct?: number;
+    rate_shock_pp?: number;
+  }) =>
+    fetchJson<PortfolioRiskResponse>(`${API_BASE}/v3/portfolio/risk`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  getUniversalAdapters: () =>
+    fetchJson<{
+      total_adapters: number;
+      forecast_ready_count: number;
+      unavailable_count: number;
+      asset_classes: string[];
+      coverage_summary_by_class: Record<string, { total: number; forecast_ready: number }>;
+      adapters: UniversalAdapterItem[];
+    }>(`${API_BASE}/universal/adapters`),
+
+  simulateDigitalTwin: (payload: Record<string, unknown>) =>
+    fetchJson<DigitalTwinSimulateResponse>(`${API_BASE}/v3/digital-twin/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  compareDigitalTwin: (payload: Record<string, unknown>) =>
+    fetchJson<DigitalTwinCompareResponse>(`${API_BASE}/v3/digital-twin/compare`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  queryAnalyst: (payload: {
+    ticker: string;
+    question: string;
+    session_id?: string | null;
+    holdings?: Array<{ ticker: string; weight: number }>;
+    base_currency?: string;
+    ollama_url?: string;
+    model_name?: string;
+  }) =>
+    fetchJson<AnalystQueryResponse>(`${API_BASE}/analyst/query`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  listAnalystSessions: (ticker?: string) =>
+    fetchJson<{ total_sessions: number; sessions: AnalystSessionSummary[] }>(
+      `${API_BASE}/analyst/sessions${ticker ? `?ticker=${encodeURIComponent(ticker)}` : ''}`
+    ),
+
+  getAnalystSession: (sessionId: string) =>
+    fetchJson<AnalystSessionDetail>(`${API_BASE}/analyst/sessions/${encodeURIComponent(sessionId)}`),
+
+  exportAnalystSessionUrl: (sessionId: string) =>
+    `${API_BASE}/analyst/sessions/${encodeURIComponent(sessionId)}/export?download=true`,
+
+  deleteAnalystSession: (sessionId: string) =>
+    fetchJson<{ deleted: boolean; session_id: string }>(
+      `${API_BASE}/analyst/sessions/${encodeURIComponent(sessionId)}`,
+      { method: 'DELETE', headers: mutationHeaders() }
+    ),
+
+  getUniversalForecast: (symbol: string, horizons = '1D,5D,1M,3M,6M,1Y') =>
+    fetchJson<UniversalForecastResponse>(
+      `${API_BASE}/universal/forecast/${encodeURIComponent(symbol)}?horizons=${encodeURIComponent(horizons)}`
+    ),
+
+  getUniversalEvaluations: (symbol?: string) =>
+    fetchJson<UniversalEvaluationResponse>(
+      `${API_BASE}/universal/evaluations${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ''}`
+    ),
+
+  settleUniversalForecasts: (symbol?: string) =>
+    fetchJson<{ settled_count: number; message: string }>(
+      `${API_BASE}/universal/settle${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ''}`,
+      { method: 'POST', headers: mutationHeaders() }
+    ),
+
   getRegistry: (ticker: string) =>
     fetchJson<RegistryEntry[]>(`${API_BASE}/mlops/registry/${encodeURIComponent(ticker)}`),
 
@@ -107,23 +224,26 @@ export const api = {
   trainChallenger: (ticker: string, payload: ChallengerTrainPayload) =>
     fetchJson<RegistryEntry>(`${API_BASE}/mlops/train-challenger/${encodeURIComponent(ticker)}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: mutationHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
     }),
 
   autoOptimize: (ticker: string) =>
     fetchJson<RegistryEntry>(`${API_BASE}/mlops/auto-optimize/${encodeURIComponent(ticker)}`, {
       method: 'POST',
+      headers: mutationHeaders(),
     }),
 
   promoteVersion: (versionId: string) =>
     fetchJson<RegistryEntry>(`${API_BASE}/mlops/promote/${encodeURIComponent(versionId)}`, {
       method: 'POST',
+      headers: mutationHeaders(),
     }),
 
   rollbackChampion: (ticker: string) =>
     fetchJson<RegistryEntry>(`${API_BASE}/mlops/rollback/${encodeURIComponent(ticker)}`, {
       method: 'POST',
+      headers: mutationHeaders(),
     }),
 
   getFeatureDrift: (ticker: string) =>
@@ -146,4 +266,65 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+
+  getObservatoryStatus: () =>
+    fetchJson<DataObservatoryResponse>(`${API_BASE}/observatory/status`),
+
+  ingestObservatoryAsset: (symbol: string) =>
+    fetchJson<{ log_id: string; snapshot_source: string; snapshot_integrity_passed: boolean }>(
+      `${API_BASE}/observatory/ingest/${encodeURIComponent(symbol)}`,
+      { method: 'POST', headers: mutationHeaders() }
+    ),
+
+  runInstitutionalBacktest: (payload: Record<string, unknown>) =>
+    fetchJson<InstitutionalBacktestResponse>(`${API_BASE}/backtesting/run`, {
+      method: 'POST',
+      headers: mutationHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    }),
+
+  listBacktestRuns: (limit = 25) =>
+    fetchJson<{ runs: InstitutionalBacktestResponse[]; count: number }>(
+      `${API_BASE}/backtesting/runs?limit=${limit}`
+    ),
+
+  getBacktestRunDetail: (runId: string) =>
+    fetchJson<InstitutionalBacktestResponse>(`${API_BASE}/backtesting/runs/${encodeURIComponent(runId)}`),
+
+  compareBacktestRuns: (runIds: string[]) =>
+    fetchJson<BacktestCompareResponse>(`${API_BASE}/backtesting/compare`, {
+      method: 'POST',
+      headers: mutationHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ run_ids: runIds }),
+    }),
+
+  getGlobalEquityForecast: (symbol: string, horizons = '1D,5D,1M,3M,6M,1Y') =>
+    fetchJson<GlobalEquityForecastResponse>(
+      `${API_BASE}/universal/global-equity/forecast/${encodeURIComponent(symbol)}?horizons=${encodeURIComponent(horizons)}`
+    ),
+
+  getGlobalEquityBenchmarks: (horizons = '1D,5D,1M,3M') =>
+    fetchJson<GlobalEquityBenchmarksResponse>(
+      `${API_BASE}/universal/global-equity/benchmarks?horizons=${encodeURIComponent(horizons)}`
+    ),
+
+  retrainGlobalEquityEngine: (horizons = '1D,5D,1M,3M') =>
+    fetchJson<GlobalEquityBenchmarksResponse>(
+      `${API_BASE}/universal/global-equity/retrain?horizons=${encodeURIComponent(horizons)}`,
+      { method: 'POST', headers: mutationHeaders() }
+    ),
+
+  getGlobalEquityMonitoring: () =>
+    fetchJson<GlobalEquityMonitoringResponse>(`${API_BASE}/universal/global-equity/monitoring`),
+
+  rollbackGlobalEquitySnapshot: (snapshotId: string) =>
+    fetchJson<{ rolled_back: boolean; snapshot_id: string; model_version: string }>(
+      `${API_BASE}/universal/global-equity/rollback/${encodeURIComponent(snapshotId)}`,
+      { method: 'POST', headers: mutationHeaders() }
+    ),
+
+  getSymbolDataIntelligence: (symbol: string, asOfUtc?: string) =>
+    fetchJson<SymbolDataIntelligenceResponse>(
+      `${API_BASE}/universal/data-intelligence/${encodeURIComponent(symbol)}${asOfUtc ? `?as_of_utc=${encodeURIComponent(asOfUtc)}` : ''}`
+    ),
 };
