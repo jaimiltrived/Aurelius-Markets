@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BarChart3, BookOpen, Bot, Compass, Download, Flame, Landmark, Layers, RefreshCw, Search, Activity } from 'lucide-react';
+import { BarChart3, BookOpen, Bot, Compass, Cpu, Database, Download, Flame, Globe2, Landmark, Layers, RefreshCw, Search, Activity } from 'lucide-react';
 import { api } from './services/api';
 import type {
   AuditTrailItem,
@@ -28,6 +28,10 @@ import { BacktestChart } from './components/BacktestChart';
 import { AuditTrailTable } from './components/AuditTrailTable';
 import { MarketGraphAndLlama } from './components/MarketGraphAndLlama';
 import { MLOpsStudio } from './components/MLOpsStudio';
+import { UniversalPredictorPanel } from './components/UniversalPredictorPanel';
+import { DigitalTwinPanel } from './components/DigitalTwinPanel';
+import { DataObservatoryPanel } from './components/DataObservatoryPanel';
+import { BacktestingLabPanel } from './components/BacktestingLabPanel';
 
 const PRESET_TICKERS = [
   { symbol: 'SPY', label: 'SPY ($)' },
@@ -40,7 +44,7 @@ const PRESET_TICKERS = [
   { symbol: '^NSEI', label: 'NIFTY 50 (₹)' },
   { symbol: '^BSESN', label: 'SENSEX (₹)' },
 ];
-type TabId = 'overview' | 'v3' | 'screener' | 'deep' | 'llama' | 'mlops';
+type TabId = 'overview' | 'universal' | 'twin' | 'backtesting' | 'v3' | 'screener' | 'deep' | 'llama' | 'mlops' | 'observatory';
 
 export function App() {
   const [ticker, setTicker] = useState('SPY');
@@ -385,6 +389,36 @@ export function App() {
             <Activity className="h-3.5 w-3.5" /> Tomorrow Prediction &amp; Facts
           </button>
           <button
+            onClick={() => setActiveTab('universal')}
+            className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs tracking-wide transition ${
+              activeTab === 'universal'
+                ? 'border-amber-400 font-semibold text-amber-200'
+                : 'border-transparent font-medium text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            <Globe2 className="h-3.5 w-3.5" /> Universal Multi-Horizon
+          </button>
+          <button
+            onClick={() => setActiveTab('twin')}
+            className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs tracking-wide transition ${
+              activeTab === 'twin'
+                ? 'border-amber-400 font-semibold text-amber-200'
+                : 'border-transparent font-medium text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            <Cpu className="h-3.5 w-3.5" /> Future Simulation
+          </button>
+          <button
+            onClick={() => setActiveTab('backtesting')}
+            className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs tracking-wide transition ${
+              activeTab === 'backtesting'
+                ? 'border-amber-400 font-semibold text-amber-200'
+                : 'border-transparent font-medium text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            <Activity className="h-3.5 w-3.5" /> Backtesting Lab
+          </button>
+          <button
             onClick={() => setActiveTab('v3')}
             className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs tracking-wide transition ${
               activeTab === 'v3'
@@ -433,6 +467,16 @@ export function App() {
             }`}
           >
             <Layers className="h-3.5 w-3.5" /> MLOps &amp; Drift Studio
+          </button>
+          <button
+            onClick={() => setActiveTab('observatory')}
+            className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs tracking-wide transition ${
+              activeTab === 'observatory'
+                ? 'border-amber-400 font-semibold text-amber-200'
+                : 'border-transparent font-medium text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            <Database className="h-3.5 w-3.5" /> Data Observatory
           </button>
         </div>
 
@@ -512,6 +556,12 @@ export function App() {
                 </>
               )}
 
+              {activeTab === 'universal' && <UniversalPredictorPanel defaultTicker={ticker} />}
+
+              {activeTab === 'twin' && <DigitalTwinPanel />}
+
+              {activeTab === 'backtesting' && <BacktestingLabPanel defaultTicker={ticker} />}
+
               {activeTab === 'v3' && <V3ResearchTerminal data={v3Terminal} />}
 
               {activeTab === 'screener' && (
@@ -544,6 +594,8 @@ export function App() {
                   }}
                 />
               )}
+
+              {activeTab === 'observatory' && <DataObservatoryPanel />}
 
               <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[#262933] pt-4 pb-6 text-[11px] font-mono text-stone-500">
                 <span>CHAMPION: <strong className="text-stone-300">{prediction.model_version}</strong></span>
