@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.security import OperatorContext, require_mlops_operator
 from app.ml.models import generate_live_prediction
 from app.ml.symbol_search import normalize_ticker_input
 from app.models.db_models import ModelExperimentRun, ModelRegistryEntry, PredictionAudit
@@ -37,7 +38,7 @@ def get_live_prediction(
                     hasattr(loaded, "gru_model")
                     and hasattr(loaded, "q_reg_p50")
                     and loaded.q_reg_p50 is not None
-                    and getattr(getattr(loaded, "calibrator", None), "cal_version", None) == "v2"
+                    and getattr(getattr(loaded, "calibrator", None), "cal_version", None) == "v3"
                     and trained_cols == FEATURE_COLUMNS
                 ):
                     bundle_override = loaded
@@ -103,6 +104,10 @@ def get_live_prediction(
         dataset_hash=result["dataset_hash"],
         raw_probability=result["raw_probability"],
         calibrated_probability=result["calibrated_probability"],
+        prob_exceed_hurdle=result.get("prob_exceed_hurdle"),
+        prob_below_or_flat=result.get("prob_below_or_flat"),
+        target_hurdle_pct=result.get("target_hurdle_pct"),
+        hurdle_definition=result.get("hurdle_definition"),
         predicted_direction=result["predicted_direction"],
         signal_label=result["signal_label"],
         confidence_tier=result["confidence_tier"],
@@ -119,7 +124,11 @@ def get_live_prediction(
 
 
 @router.post("/{ticker}/retrain", response_model=PredictionResponse)
-def retrain_and_predict(ticker: str, db: Session = Depends(get_db)):
+def retrain_and_predict(
+    ticker: str,
+    _operator: OperatorContext = Depends(require_mlops_operator),
+    db: Session = Depends(get_db),
+):
     clean_ticker = normalize_ticker_input(ticker)
     result = generate_live_prediction(clean_ticker, force_retrain=True)
     bundle = result["bundle"]
