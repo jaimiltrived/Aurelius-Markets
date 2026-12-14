@@ -2,12 +2,14 @@ import json
 from datetime import datetime, timezone
 from typing import List, Optional
 
+import numpy as np
 import pandas as pd
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.security import OperatorContext, require_mlops_operator
 from app.ml.data_pipeline import fetch_market_data
 from app.ml.models import train_walk_forward_bundle
 from app.ml.symbol_search import normalize_ticker_input
@@ -15,6 +17,18 @@ from app.models.db_models import PredictionAudit
 from app.models.schemas import AuditTrailItem
 
 router = APIRouter()
+
+
+def _causal_vol_hurdle(close_series: pd.Series, base_bps: float) -> float:
+    """Compute the exact volatility-normalized target hurdle used by features.py at cutoff."""
+    base_threshold = base_bps / 10_000.0
+    if len(close_series) < 5:
+        return base_threshold
+    log_ret = np.log(close_series / close_series.shift(1))
+    vol_21d = log_ret.rolling(21, min_periods=5).std().iloc[-1]
+    if pd.isna(vol_21d):
+        return base_threshold
+    return float(max(base_threshold, 0.10 * float(vol_21d)))
 
 
 def _seed_oof_audit_if_empty(ticker: str, db: Session, n_seed: int = 12) -> None:
@@ -28,7 +42,7 @@ def _seed_oof_audit_if_empty(ticker: str, db: Session, n_seed: int = 12) -> None
 
     bundle = train_walk_forward_bundle(ticker)
     oof_tail = bundle.oof_df.tail(n_seed)
-    threshold = settings.TRANSACTION_COST_BPS / 10_000.0
+    fallback_threshold = settings.TRANSACTION_COST_BPS / 10_000.0
 
     for _, row in oof_tail.iterrows():
         dt = pd.Timestamp(row["date"]).tz_localize("UTC").to_pydatetime()
@@ -36,7 +50,8 @@ def _seed_oof_audit_if_empty(ticker: str, db: Session, n_seed: int = 12) -> None
         cal_prob = float(row["calibrated_prob"])
         pred_dir = 1 if cal_prob >= 0.5 else 0
         actual_ret = float(row["next_return"])
-        actual_dir = 1 if actual_ret > threshold else 0
+        hurdle = float(row["target_hurdle"]) if "target_hurdle" in oof_tail.columns else fallback_threshold
+        actual_dir = 1 if actual_ret > hurdle else 0
         brier = (cal_prob - actual_dir) ** 2
 
         rec = PredictionAudit(
@@ -113,7 +128,11 @@ def list_audit_trail(
 
 
 @router.post("/settle")
-def settle_pending_predictions(ticker: Optional[str] = Query(None), db: Session = Depends(get_db)):
+def settle_pending_predictions(
+    ticker: Optional[str] = Query(None),
+    _operator: OperatorContext = Depends(require_mlops_operator),
+    db: Session = Depends(get_db),
+):
     """Check unsettled predictions whose target date has closed and record actual outcomes."""
     query = db.query(PredictionAudit).filter(PredictionAudit.settled_at.is_(None))
     if ticker:
@@ -123,7 +142,6 @@ def settle_pending_predictions(ticker: Optional[str] = Query(None), db: Session 
     if not pending:
         return {"settled_count": 0, "message": "No pending predictions eligible for settlement."}
 
-    threshold = settings.TRANSACTION_COST_BPS / 10_000.0
     settled_count = 0
     cache_dfs = {}
 
@@ -141,7 +159,8 @@ def settle_pending_predictions(ticker: Optional[str] = Query(None), db: Session 
             prev_close = float(base_rows["Close"].iloc[-1])
             next_close = float(future_rows["Close"].iloc[0])
             actual_ret = (next_close / prev_close) - 1.0
-            actual_dir = 1 if actual_ret > threshold else 0
+            hurdle = _causal_vol_hurdle(base_rows["Close"], settings.TRANSACTION_COST_BPS)
+            actual_dir = 1 if actual_ret > hurdle else 0
 
             rec.actual_return = round(actual_ret, 5)
             rec.actual_direction = actual_dir
