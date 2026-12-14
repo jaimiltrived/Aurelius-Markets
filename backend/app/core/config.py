@@ -1,4 +1,5 @@
 from pathlib import Path
+from pydantic import ConfigDict
 from pydantic_settings import BaseSettings
 
 
@@ -18,9 +19,10 @@ class Settings(BaseSettings):
     OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
     LLAMA_DEFAULT_MODEL: str = "llama3.2-vision"
     LLAMA_API_KEY: str = ""
+    API_ADMIN_KEY: str = "aurelius-local-admin"
+    ALLOWED_MUTATION_ROLES: list[str] = ["admin", "mlops_operator"]
 
-    class Config:
-        env_file = ".env"
+    model_config = ConfigDict(env_file=".env")
 
 
 settings = Settings()

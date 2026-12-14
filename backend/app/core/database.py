@@ -24,5 +24,6 @@ def get_db():
 
 
 def init_db():
-    from app.models import db_models  # noqa: F401
-    Base.metadata.create_all(bind=engine)
+    from app.core.migrations import run_migrations
+
+    run_migrations(engine)
