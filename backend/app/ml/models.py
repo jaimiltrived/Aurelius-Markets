@@ -22,11 +22,13 @@ from app.ml.calibration import (
     evaluate_probabilistic_metrics,
 )
 from app.ml.data_pipeline import (
+    exchange_cutoff_utc,
     fetch_cross_asset_context,
     fetch_market_data,
     fetch_market_data_with_meta,
     infer_currency,
     infer_exchange,
+    next_exchange_session_utc,
     sanitize_ticker_for_filename,
 )
 from app.ml.explainers import explain_prediction_shap, format_feature_value
@@ -40,6 +42,8 @@ logger = logging.getLogger(__name__)
 
 REGIME_DYNAMIC_WEIGHTS: Dict[str, Dict[str, float]] = {
     "Low-Vol Bullish": {"xgb": 0.55, "hgb": 0.25, "gru": 0.20},
+    "High-Vol Bullish": {"xgb": 0.45, "hgb": 0.30, "gru": 0.25},
+    "High-Vol Choppy": {"xgb": 0.35, "hgb": 0.35, "gru": 0.30},
     "Sideways / Mean-Reverting": {"xgb": 0.35, "hgb": 0.25, "gru": 0.40},
     "High-Vol Bearish": {"xgb": 0.40, "hgb": 0.35, "gru": 0.25},
 }
@@ -104,11 +108,15 @@ def decide_signal(
     calibrated: bool,
     data_valid: bool,
     model_disagreement: bool,
+    data_source: str = "yahoo_finance_live",
 ) -> tuple[str, str]:
     """
     Abstention & Signal Decision Engine:
-    Gates directional calls on data integrity, calibration fit, model agreement, and edge.
+    Gates directional calls on real market provenance, data integrity, calibration fit,
+    model agreement, and edge. Synthetic fallback data MUST abstain.
     """
+    if data_source == "synthetic_fallback":
+        return "ABSTAIN / SYNTHETIC FALLBACK DATA", "ABSTAIN"
     if not data_valid:
         return "ABSTAIN / INVALID MARKET DATA", "ABSTAIN"
     if not calibrated:
@@ -200,7 +208,7 @@ def train_walk_forward_bundle(
                     hasattr(loaded, "gru_model")
                     and hasattr(loaded, "q_reg_p50")
                     and loaded.q_reg_p50 is not None
-                    and getattr(getattr(loaded, "calibrator", None), "cal_version", None) == "v2"
+                    and getattr(getattr(loaded, "calibrator", None), "cal_version", None) == "v3"
                     and trained_cols == FEATURE_COLUMNS
                 ):
                     return loaded
@@ -221,6 +229,9 @@ def train_walk_forward_bundle(
     X_all = feats_df.loc[labeled_mask, FEATURE_COLUMNS]
     y_all = target.loc[labeled_mask].astype(int)
     ret_all = next_returns.loc[labeled_mask]
+    open_to_close_series = (df["Close"].shift(-1) / df["Open"].shift(-1) - 1.0).reindex(X_all.index).fillna(ret_all)
+    daily_vol_all = (feats_df.loc[labeled_mask, "vol_21d"] / np.sqrt(252.0)).fillna(0.01)
+    hurdle_all = np.maximum(settings.TRANSACTION_COST_BPS / 10_000.0, 0.10 * daily_vol_all)
 
     n_samples = len(X_all)
     embargo_days = int(cfg.get("embargo_days", 5))
@@ -282,7 +293,7 @@ def train_walk_forward_bundle(
         lr_scaler = StandardScaler()
         X_tr_lr = lr_scaler.fit_transform(X_train.values)
         X_te_lr = lr_scaler.transform(X_test.values)
-        lr_clf = LogisticRegression(max_iter=300, C=0.5, random_state=42)
+        lr_clf = LogisticRegression(max_iter=300, alpha=2.0, random_state=42)
         lr_clf.fit(X_tr_lr, y_train.values)
         lr_probs = lr_clf.predict_proba(X_te_lr)[:, 1]
         maj_prob = float(y_train.mean())
@@ -296,7 +307,9 @@ def train_walk_forward_bundle(
             for xp, hp, gp, reg in zip(xgb_probs, hgb_probs, gru_probs, test_regimes.values)
         ])
 
-        for dt, rp, xp, hp, gp, lrp, mp, momp, yt, nr, reg in zip(
+        otc_test = open_to_close_series.iloc[test_start:test_end]
+        hurdle_test = hurdle_all.iloc[test_start:test_end]
+        for dt, rp, xp, hp, gp, lrp, mp, momp, yt, nr, otc, hdl, reg in zip(
             X_test.index,
             raw_blend,
             xgb_probs,
@@ -307,6 +320,8 @@ def train_walk_forward_bundle(
             mom_probs,
             y_test.values,
             ret_test.values,
+            otc_test.values,
+            hurdle_test.values,
             test_regimes.values,
         ):
             oof_records.append(
@@ -321,6 +336,8 @@ def train_walk_forward_bundle(
                     "mom_prob": float(momp),
                     "y_true": int(yt),
                     "next_return": float(nr),
+                    "next_open_to_close": float(otc),
+                    "target_hurdle": float(hdl),
                     "regime": str(reg),
                 }
             )
@@ -343,38 +360,68 @@ def train_walk_forward_bundle(
 
     oof_df = pd.DataFrame(oof_records)
     calibrator = ProbabilityCalibrator()
-    if len(oof_df) >= 60:
+    if len(oof_df) >= 80:
+        split_cal = int(len(oof_df) * 0.55)
+        embargo_cal = min(5, max(1, len(oof_df) // 40))
+        eval_start = min(len(oof_df) - 10, split_cal + embargo_cal)
+
+        # Strictly causal prefix calibration for rows before eval_start (zero future label access)
+        cal_vals = oof_df["raw_prob"].values.copy()
+        block_size = 40
+        for b_start in range(block_size, eval_start, block_size):
+            b_end = min(b_start + block_size, eval_start)
+            prefix_end = max(0, b_start - embargo_cal)
+            if prefix_end >= 40:
+                prefix_cal = ProbabilityCalibrator().fit(
+                    oof_df["raw_prob"].iloc[:prefix_end].values,
+                    oof_df["y_true"].iloc[:prefix_end].values,
+                )
+                cal_vals[b_start:b_end] = prefix_cal.transform(oof_df["raw_prob"].iloc[b_start:b_end].values)
+
+        # Final calibrator fitted ONLY on [:split_cal], evaluated on untouched [eval_start:]
+        calibrator.fit(
+            oof_df["raw_prob"].iloc[:split_cal].values,
+            oof_df["y_true"].iloc[:split_cal].values,
+        )
+        cal_vals[eval_start:] = calibrator.transform(oof_df["raw_prob"].iloc[eval_start:].values)
+        oof_df["calibrated_prob"] = cal_vals
+        eval_df = oof_df.iloc[eval_start:]
+    elif len(oof_df) >= 50:
         split_cal = int(len(oof_df) * 0.6)
         calibrator.fit(
             oof_df["raw_prob"].iloc[:split_cal].values,
             oof_df["y_true"].iloc[:split_cal].values,
         )
-        oof_df["calibrated_prob"] = calibrator.transform(oof_df["raw_prob"].values)
+        cal_vals = oof_df["raw_prob"].values.copy()
+        cal_vals[split_cal:] = calibrator.transform(oof_df["raw_prob"].iloc[split_cal:].values)
+        oof_df["calibrated_prob"] = cal_vals
+        eval_df = oof_df.iloc[split_cal:]
     else:
         oof_df["calibrated_prob"] = oof_df["raw_prob"]
+        eval_df = oof_df
 
     metrics = evaluate_probabilistic_metrics(
-        oof_df["y_true"].values, oof_df["calibrated_prob"].values
+        eval_df["y_true"].values, eval_df["calibrated_prob"].values
     )
     component_metrics = {
-        "xgboost": evaluate_probabilistic_metrics(oof_df["y_true"].values, oof_df["xgb_prob"].values),
-        "hist_gb": evaluate_probabilistic_metrics(oof_df["y_true"].values, oof_df["hgb_prob"].values),
-        "temporal_gru": evaluate_probabilistic_metrics(oof_df["y_true"].values, oof_df["gru_prob"].values),
+        "xgboost": evaluate_probabilistic_metrics(eval_df["y_true"].values, eval_df["xgb_prob"].values),
+        "hist_gb": evaluate_probabilistic_metrics(eval_df["y_true"].values, eval_df["hgb_prob"].values),
+        "temporal_gru": evaluate_probabilistic_metrics(eval_df["y_true"].values, eval_df["gru_prob"].values),
     }
     baseline_benchmarks = {
-        "majority_class": evaluate_probabilistic_metrics(oof_df["y_true"].values, oof_df["maj_prob"].values),
-        "momentum_1d": evaluate_probabilistic_metrics(oof_df["y_true"].values, oof_df["mom_prob"].values),
-        "logistic_regression": evaluate_probabilistic_metrics(oof_df["y_true"].values, oof_df["lr_prob"].values),
+        "majority_class": evaluate_probabilistic_metrics(eval_df["y_true"].values, eval_df["maj_prob"].values),
+        "momentum_1d": evaluate_probabilistic_metrics(eval_df["y_true"].values, eval_df["mom_prob"].values),
+        "logistic_regression": evaluate_probabilistic_metrics(eval_df["y_true"].values, eval_df["lr_prob"].values),
     }
 
     cal_curve = compute_calibration_curve(
-        oof_df["y_true"].values, oof_df["calibrated_prob"].values
+        eval_df["y_true"].values, eval_df["calibrated_prob"].values
     )
 
-    half = max(30, len(oof_df) // 2)
+    half = max(15, len(eval_df) // 2)
     psi_score = compute_psi(
-        oof_df["calibrated_prob"].iloc[:half].values,
-        oof_df["calibrated_prob"].iloc[-min(60, len(oof_df)):].values,
+        eval_df["calibrated_prob"].iloc[:half].values,
+        eval_df["calibrated_prob"].iloc[-min(60, len(eval_df)):].values,
     )
 
     # Final production models on all labeled rows with recency weighting & winsorization
@@ -506,6 +553,7 @@ def generate_live_prediction(
         calibrated=bundle.calibrator.is_fitted,
         data_valid=snapshot.integrity_passed,
         model_disagreement=model_disagreement,
+        data_source=snapshot.data_source,
     )
 
     anomaly_score = float(feats_df["anomaly_score"].iloc[-1])
@@ -534,9 +582,21 @@ def generate_live_prediction(
         raw_high_r *= 1.25
         raw_low_r *= 1.25
 
-    # Enforce strict structural invariant: L_{t+1} <= C_{t+1} <= H_{t+1}
-    pred_high_r = max(raw_high_r, p50_r, 0.001)
-    pred_low_r = min(raw_low_r, p50_r, -0.001)
+    # Enforce strict structural & quantile monotonicity invariants:
+    # predicted_low <= bear_p10 <= expected_median <= bull_p90 <= predicted_high
+    pred_high_r = max(raw_high_r, p90_r, p50_r, 0.001)
+    pred_low_r = min(raw_low_r, p10_r, p50_r, -0.001)
+
+    close_s = df["Close"].astype(float)
+    daily_vol = np.log(close_s / close_s.shift(1)).rolling(21, min_periods=5).std().iloc[-1]
+    base_hurdle = settings.TRANSACTION_COST_BPS / 10_000.0
+    target_hurdle = float(max(base_hurdle, 0.10 * float(daily_vol if not pd.isna(daily_vol) else 0.01)))
+    prob_exceed_hurdle = round(cal_prob, 4)
+    prob_below_or_flat = round(1.0 - cal_prob, 4)
+    hurdle_definition = (
+        f"Binary class 1 = Next close return > +{target_hurdle * 100.0:.2f}% volatility hurdle; "
+        f"Class 0 (P={prob_below_or_flat * 100.0:.1f}%) covers flat/below-hurdle outcomes as well as negative returns."
+    )
 
     # 14-day ATR in dollars & %
     tr = pd.concat(
@@ -628,15 +688,19 @@ def generate_live_prediction(
         bearish_reasons.insert(0, event_risk["event_label"])
 
     direction_verdict = (
-        "TOMORROW LIKELY HIGHER (BULLISH)"
+        "TOMORROW LIKELY ABOVE HURDLE (BULLISH)"
         if cal_prob >= 0.535
-        else "TOMORROW LIKELY LOWER (BEARISH)"
+        else "TOMORROW LIKELY SUB-HURDLE / WEAK"
         if cal_prob <= 0.465
         else "ABSTAIN / LOW EDGE — NO CLEAR DIRECTION"
     )
 
     tomorrow_facts = {
         "direction_verdict": direction_verdict,
+        "target_hurdle_pct": round(target_hurdle * 100.0, 3),
+        "prob_exceed_hurdle": prob_exceed_hurdle,
+        "prob_below_or_flat": prob_below_or_flat,
+        "hurdle_definition": hurdle_definition,
         "predicted_high_price": round(last_close * (1.0 + pred_high_r), 2),
         "predicted_high_pct": round(pred_high_r * 100.0, 2),
         "predicted_low_price": round(last_close * (1.0 + pred_low_r), 2),
@@ -684,12 +748,16 @@ def generate_live_prediction(
         "currency_symbol": currency_symbol,
         "data_source": snapshot.data_source,
         "integrity_passed": snapshot.integrity_passed,
-        "data_cutoff_timestamp": pd.Timestamp(latest_date).tz_localize("UTC").to_pydatetime(),
-        "target_date": (pd.Timestamp(latest_date) + pd.offsets.BDay(1)).tz_localize("UTC").to_pydatetime(),
+        "data_cutoff_timestamp": exchange_cutoff_utc(latest_date, snapshot.exchange),
+        "target_date": next_exchange_session_utc(latest_date, snapshot.exchange),
         "model_version": bundle.model_version,
         "dataset_hash": bundle.dataset_hash,
         "raw_probability": round(raw_prob, 4),
         "calibrated_probability": round(cal_prob, 4),
+        "prob_exceed_hurdle": prob_exceed_hurdle,
+        "prob_below_or_flat": prob_below_or_flat,
+        "target_hurdle_pct": round(target_hurdle * 100.0, 3),
+        "hurdle_definition": hurdle_definition,
         "predicted_direction": predicted_dir,
         "signal_label": signal_label,
         "confidence_tier": confidence_tier,
