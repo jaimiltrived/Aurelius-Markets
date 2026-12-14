@@ -2,11 +2,12 @@ import json
 from datetime import datetime, timezone
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.config import ARTIFACTS_DIR
 from app.core.database import get_db
+from app.core.security import OperatorContext, require_mlops_operator
 from app.ml.backtest import run_walk_forward_backtest
 from app.ml.data_pipeline import (
     fetch_cross_asset_context,
@@ -171,7 +172,7 @@ def get_all_models_overview(
                         hasattr(loaded, "gru_model")
                         and hasattr(loaded, "q_reg_p50")
                         and loaded.q_reg_p50 is not None
-                        and getattr(getattr(loaded, "calibrator", None), "cal_version", None) == "v2"
+                        and getattr(getattr(loaded, "calibrator", None), "cal_version", None) == "v3"
                         and trained_cols == FEATURE_COLUMNS
                     ):
                         bundle_override = loaded
@@ -224,10 +225,42 @@ def get_model_registry(ticker: str, db: Session = Depends(get_db)):
     return [_to_registry_out(r) for r in rows]
 
 
+def _evaluate_promotion_gate(
+    candidate_brier: float,
+    candidate_ece: float,
+    candidate_auc: float,
+    candidate_psi: float,
+    current_champ: ModelRegistryEntry | None,
+    candidate_version_id: str | None = None,
+    lr_brier: float | None = None,
+) -> tuple[bool, List[str]]:
+    """Enforce statistical quality, drift, and baseline/champion improvement gates before promotion."""
+    reasons: List[str] = []
+    if candidate_auc < 0.48:
+        reasons.append(f"ROC-AUC {candidate_auc:.3f} below 0.480 minimum gate")
+    if candidate_psi >= 0.25:
+        reasons.append(f"PSI {candidate_psi:.3f} >= 0.250 severe drift ceiling")
+    if candidate_ece > 0.12:
+        reasons.append(f"ECE {candidate_ece:.4f} > 0.1200 calibration error ceiling")
+    if lr_brier is not None and candidate_brier > lr_brier + 0.005:
+        reasons.append(f"Brier {candidate_brier:.4f} fails logistic baseline ({lr_brier:.4f})")
+    if current_champ is not None and current_champ.version_id != candidate_version_id:
+        if candidate_brier > current_champ.brier_score:
+            reasons.append(
+                f"Brier {candidate_brier:.4f} does not beat active Champion ({current_champ.brier_score:.4f})"
+            )
+        if candidate_ece > (current_champ.ece_score or 0.0) + 0.015:
+            reasons.append(
+                f"ECE {candidate_ece:.4f} degrades Champion ECE ({(current_champ.ece_score or 0.0):.4f}) by >0.015"
+            )
+    return len(reasons) == 0, reasons
+
+
 @router.post("/train-challenger/{ticker}", response_model=RegistryEntryOut)
 def train_challenger(
     ticker: str,
     req: ChallengerTrainRequest,
+    operator: OperatorContext = Depends(require_mlops_operator),
     db: Session = Depends(get_db),
 ):
     clean_ticker = normalize_ticker_input(ticker)
@@ -254,13 +287,18 @@ def train_challenger(
         .first()
     )
 
-    promote = False
-    if req.auto_promote_if_better and (
-        current_champ is None or bundle.metrics["brier_score"] <= current_champ.brier_score
-    ):
-        promote = True
-        if current_champ is not None:
-            current_champ.stage = "ARCHIVED"
+    lr_brier = bundle.baseline_benchmarks.get("logistic_regression", {}).get("brier_score")
+    gate_ok, gate_reasons = _evaluate_promotion_gate(
+        candidate_brier=float(bundle.metrics["brier_score"]),
+        candidate_ece=float(bundle.metrics.get("ece_score", 0.0)),
+        candidate_auc=float(bundle.metrics["roc_auc"]),
+        candidate_psi=float(bundle.psi_score),
+        current_champ=current_champ,
+        lr_brier=lr_brier,
+    )
+    promote = bool(req.auto_promote_if_better and gate_ok)
+    if promote and current_champ is not None:
+        current_champ.stage = "ARCHIVED"
 
     now = datetime.now(timezone.utc)
     entry = ModelRegistryEntry(
@@ -284,6 +322,7 @@ def train_challenger(
         promoted_at=now if promote else None,
     )
     db.add(entry)
+    gate_note = "Gate passed" if gate_ok else f"Retained as CHALLENGER ({'; '.join(gate_reasons)})"
     db.add(
         GovernanceEvent(
             ticker=clean_ticker,
@@ -291,8 +330,8 @@ def train_challenger(
             model_version=bundle.model_version,
             previous_stage="NONE",
             new_stage=entry.stage,
-            rationale=f"Challenger trained (Brier={bundle.metrics['brier_score']:.4f}, AUC={bundle.metrics['roc_auc']:.3f}).",
-            actor="mlops-studio",
+            rationale=f"Challenger trained (Brier={bundle.metrics['brier_score']:.4f}, AUC={bundle.metrics['roc_auc']:.3f}). {gate_note}.",
+            actor=f"{operator.actor} ({operator.role})",
         )
     )
     db.commit()
@@ -301,10 +340,47 @@ def train_challenger(
 
 
 @router.post("/promote/{version_id}", response_model=RegistryEntryOut)
-def promote_model_version(version_id: str, db: Session = Depends(get_db)):
+def promote_model_version(
+    version_id: str,
+    override_gate: bool = Query(False, description="Admin-only emergency promotion override"),
+    override_reason: str = Query("", description="Required audit justification when overriding gate"),
+    operator: OperatorContext = Depends(require_mlops_operator),
+    db: Session = Depends(get_db),
+):
     target = db.query(ModelRegistryEntry).filter(ModelRegistryEntry.version_id == version_id).first()
     if target is None:
         raise HTTPException(status_code=404, detail="Model registry version not found.")
+
+    current_champ = (
+        db.query(ModelRegistryEntry)
+        .filter(ModelRegistryEntry.ticker == target.ticker, ModelRegistryEntry.stage == "CHAMPION")
+        .first()
+    )
+    gate_ok, gate_reasons = _evaluate_promotion_gate(
+        candidate_brier=float(target.brier_score),
+        candidate_ece=float(target.ece_score or 0.0),
+        candidate_auc=float(target.roc_auc),
+        candidate_psi=float(target.psi_score),
+        current_champ=current_champ,
+        candidate_version_id=target.version_id,
+    )
+    if not gate_ok:
+        if override_gate:
+            if not operator.is_admin:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Only 'admin' role may override the quantitative promotion gate.",
+                )
+            if len(override_reason.strip()) < 8:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Gate override requires an explicit audit rationale (min 8 characters).",
+                )
+        else:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Promotion gate rejected candidate {target.model_version}: {'; '.join(gate_reasons)}",
+            )
 
     db.query(ModelRegistryEntry).filter(
         ModelRegistryEntry.ticker == target.ticker,
@@ -314,15 +390,20 @@ def promote_model_version(version_id: str, db: Session = Depends(get_db)):
     prev_stage = target.stage
     target.stage = "CHAMPION"
     target.promoted_at = datetime.now(timezone.utc)
+    rationale = (
+        f"Admin gate override promotion from {prev_stage} to CHAMPION: {override_reason.strip()} (Failed: {'; '.join(gate_reasons)})"
+        if not gate_ok
+        else f"Gated promotion from {prev_stage} to CHAMPION (Brier={target.brier_score:.4f}, AUC={target.roc_auc:.3f}, PSI={target.psi_score:.3f})."
+    )
     db.add(
         GovernanceEvent(
             ticker=target.ticker,
-            action="PROMOTE",
+            action="PROMOTE_OVERRIDE" if not gate_ok else "PROMOTE",
             model_version=target.model_version,
             previous_stage=prev_stage,
             new_stage="CHAMPION",
-            rationale=f"Manual promotion from {prev_stage} to CHAMPION.",
-            actor="operator",
+            rationale=rationale,
+            actor=f"{operator.actor} ({operator.role})",
         )
     )
     db.commit()
@@ -331,7 +412,11 @@ def promote_model_version(version_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/rollback/{ticker}", response_model=RegistryEntryOut)
-def rollback_champion(ticker: str, db: Session = Depends(get_db)):
+def rollback_champion(
+    ticker: str,
+    operator: OperatorContext = Depends(require_mlops_operator),
+    db: Session = Depends(get_db),
+):
     """Safely roll back the active Champion to the most recent Archived version without losing audit history."""
     clean_ticker = normalize_ticker_input(ticker)
     prev_archived = (
@@ -358,7 +443,7 @@ def rollback_champion(ticker: str, db: Session = Depends(get_db)):
             previous_stage="ARCHIVED",
             new_stage="CHAMPION",
             rationale="Controlled Champion rollback to previous archived release.",
-            actor="operator",
+            actor=f"{operator.actor} ({operator.role})",
         )
     )
     db.commit()
@@ -367,7 +452,11 @@ def rollback_champion(ticker: str, db: Session = Depends(get_db)):
 
 
 @router.post("/auto-optimize/{ticker}", response_model=RegistryEntryOut)
-def auto_optimize_challenger(ticker: str, db: Session = Depends(get_db)):
+def auto_optimize_challenger(
+    ticker: str,
+    operator: OperatorContext = Depends(require_mlops_operator),
+    db: Session = Depends(get_db),
+):
     """
     Run an automated walk-forward hyperparameter & ensemble-weight search
     across 4 candidate configurations minimizing Out-of-Fold Brier Score.
@@ -398,10 +487,15 @@ def auto_optimize_challenger(ticker: str, db: Session = Depends(get_db)):
         .filter(ModelRegistryEntry.ticker == clean_ticker, ModelRegistryEntry.stage == "CHAMPION")
         .first()
     )
-    lr_brier = best_bundle.baseline_benchmarks.get("logistic_regression", {}).get("brier_score", 1.0)
-    beats_champ = current_champ is None or best_bundle.metrics["brier_score"] <= current_champ.brier_score
-    beats_baseline = best_bundle.metrics["brier_score"] <= lr_brier + 0.005
-    promote = beats_champ and beats_baseline
+    lr_brier = best_bundle.baseline_benchmarks.get("logistic_regression", {}).get("brier_score")
+    promote, gate_reasons = _evaluate_promotion_gate(
+        candidate_brier=float(best_bundle.metrics["brier_score"]),
+        candidate_ece=float(best_bundle.metrics.get("ece_score", 0.0)),
+        candidate_auc=float(best_bundle.metrics["roc_auc"]),
+        candidate_psi=float(best_bundle.psi_score),
+        current_champ=current_champ,
+        lr_brier=lr_brier,
+    )
     if promote and current_champ is not None:
         current_champ.stage = "ARCHIVED"
 
@@ -434,8 +528,8 @@ def auto_optimize_challenger(ticker: str, db: Session = Depends(get_db)):
             model_version=entry.model_version,
             previous_stage="NONE",
             new_stage=entry.stage,
-            rationale=f"Auto-optimize candidate (Brier={best_bundle.metrics['brier_score']:.4f}, AUC={best_bundle.metrics['roc_auc']:.3f}).",
-            actor="mlops-auto-optimizer",
+            rationale=f"Auto-optimize candidate (Brier={best_bundle.metrics['brier_score']:.4f}, AUC={best_bundle.metrics['roc_auc']:.3f}). {'Gate passed' if promote else 'Held: ' + '; '.join(gate_reasons)}.",
+            actor=f"{operator.actor} ({operator.role})",
         )
     )
     db.commit()
