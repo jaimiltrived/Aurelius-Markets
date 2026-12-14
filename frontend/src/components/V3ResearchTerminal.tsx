@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   AlertOctagon,
+  Download,
   GitBranch,
   GitCompare,
   Network,
@@ -23,6 +24,7 @@ import {
 import { api } from '../services/api';
 import type { AssetCompareResponse, V3TerminalResponse } from '../types';
 import { formatPrice, isIndianTicker } from '../utils/currency';
+import { PortfolioRiskLab } from './PortfolioRiskLab';
 
 interface Props {
   data: V3TerminalResponse | null;
@@ -74,6 +76,8 @@ export const V3ResearchTerminal: React.FC<Props> = ({ data }) => {
   }
 
   const { uncertainty, quant_research, risk_profile, strategy_lab, knowledge_graph, governance_log } = data;
+  const modelComparison = data.model_comparison ?? [];
+  const regimeBreakdown = data.regime_breakdown ?? [];
   const fp = (v: number) => formatPrice(v, data.ticker, data.currency_symbol);
 
   const handleStressSim = async (e: React.FormEvent) => {
@@ -109,15 +113,29 @@ export const V3ResearchTerminal: React.FC<Props> = ({ data }) => {
             </div>
           </div>
 
-          <span
-            className={`rounded-full border px-3 py-1 text-xs font-semibold ${
-              uncertainty.decision_state.includes('ABSTAIN')
-                ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
-                : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400'
-            }`}
-          >
-            {uncertainty.decision_state}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={api.getResearchReportUrl(data.ticker, 'json', true)}
+              className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-teal-500/60 hover:text-teal-300"
+            >
+              <Download className="h-3 w-3" /> JSON Report
+            </a>
+            <a
+              href={api.getResearchReportUrl(data.ticker, 'markdown', true)}
+              className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-teal-500/60 hover:text-teal-300"
+            >
+              <Download className="h-3 w-3" /> Markdown Dossier
+            </a>
+            <span
+              className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                uncertainty.decision_state.includes('ABSTAIN')
+                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                  : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400'
+              }`}
+            >
+              {uncertainty.decision_state}
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-6 font-mono">
@@ -647,6 +665,91 @@ export const V3ResearchTerminal: React.FC<Props> = ({ data }) => {
           </>
         )}
       </div>
+
+      {/* Row: Milestone 2 Research Lab — Model vs Baseline Comparison & Per-Regime Breakdown */}
+      {(modelComparison.length > 0 || regimeBreakdown.length > 0) && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 shadow-lg space-y-3">
+            <h3 className="text-sm font-semibold text-white">
+              Chronological Model vs. Baseline Leaderboard
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs font-mono">
+                <thead className="border-b border-slate-800 text-[11px] font-sans text-slate-400">
+                  <tr>
+                    <th className="py-2 pr-2">Model</th>
+                    <th className="py-2 px-2">Brier</th>
+                    <th className="py-2 px-2">AUC</th>
+                    <th className="py-2 px-2">Acc %</th>
+                    <th className="py-2 pl-2">vs LR</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {modelComparison.map((row) => (
+                    <tr key={row.model}>
+                      <td className="py-1.5 pr-2 font-sans text-slate-200">{row.model}</td>
+                      <td className="py-1.5 px-2 text-slate-200">{row.brier_score.toFixed(4)}</td>
+                      <td className="py-1.5 px-2 text-slate-300">{row.roc_auc.toFixed(3)}</td>
+                      <td className="py-1.5 px-2 text-slate-300">{row.accuracy_pct.toFixed(1)}%</td>
+                      <td className="py-1.5 pl-2">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            row.beats_logistic_brier
+                              ? 'bg-emerald-500/15 text-emerald-400'
+                              : 'bg-slate-800 text-slate-400'
+                          }`}
+                        >
+                          {row.beats_logistic_brier ? 'BEAT/TIE' : 'TRAILING'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 shadow-lg space-y-3">
+            <h3 className="text-sm font-semibold text-white">
+              Out-of-Sample Performance by HMM Market Regime
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs font-mono">
+                <thead className="border-b border-slate-800 text-[11px] font-sans text-slate-400">
+                  <tr>
+                    <th className="py-2 pr-2">Regime</th>
+                    <th className="py-2 px-2">N</th>
+                    <th className="py-2 px-2">Acc %</th>
+                    <th className="py-2 px-2">Brier</th>
+                    <th className="py-2 pl-2">Avg Ret</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {regimeBreakdown.map((reg) => (
+                    <tr key={reg.regime}>
+                      <td className="py-1.5 pr-2 font-sans text-slate-200">{reg.regime}</td>
+                      <td className="py-1.5 px-2 text-slate-400">{reg.samples}</td>
+                      <td className="py-1.5 px-2 text-emerald-400">{reg.accuracy_pct.toFixed(1)}%</td>
+                      <td className="py-1.5 px-2 text-slate-200">{reg.brier_score.toFixed(4)}</td>
+                      <td
+                        className={`py-1.5 pl-2 ${
+                          reg.avg_next_return_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {reg.avg_next_return_pct >= 0 ? '+' : ''}
+                        {reg.avg_next_return_pct.toFixed(3)}%
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Row: Milestone 3 Multi-Asset Portfolio Risk Intelligence */}
+      <PortfolioRiskLab activeTicker={data.ticker} />
     </div>
   );
 };
