@@ -37,6 +37,10 @@ class ModelComponents(BaseModel):
 
 class TomorrowFacts(BaseModel):
     direction_verdict: str
+    target_hurdle_pct: float = 0.05
+    prob_exceed_hurdle: float = 0.5
+    prob_below_or_flat: float = 0.5
+    hurdle_definition: str = "Binary hurdle target vs. sub-hurdle / flat outcome"
     predicted_high_price: float
     predicted_high_pct: float
     predicted_low_price: float
@@ -92,6 +96,10 @@ class PredictionResponse(BaseModel):
     dataset_hash: str
     raw_probability: float = Field(..., ge=0.0, le=1.0)
     calibrated_probability: float = Field(..., ge=0.0, le=1.0)
+    prob_exceed_hurdle: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    prob_below_or_flat: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    target_hurdle_pct: Optional[float] = None
+    hurdle_definition: Optional[str] = None
     predicted_direction: int
     signal_label: str
     confidence_tier: str
@@ -280,6 +288,9 @@ class Study50YOut(BaseModel):
     start_date: str
     end_date: str
     years_covered: float
+    history_source: str = "yahoo_max_history"
+    is_5y_fallback: bool = False
+    coverage_disclosure: str = ""
     total_trading_days: int
     all_time_high: float
     all_time_low: float
@@ -309,6 +320,7 @@ class NewsHeadlineOut(BaseModel):
 class NewsCurrentAffairsOut(BaseModel):
     ticker: str
     live_feed_connected: bool
+    point_in_time_warning: str = "Retrieval-time headline snapshot only; not a historical point-in-time archive."
     overall_sentiment_score: float
     overall_sentiment_label: str
     headline_count: int
