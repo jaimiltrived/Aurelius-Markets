@@ -9,7 +9,7 @@ import pandas as pd
 import yfinance as yf
 
 from app.core.config import CACHE_DIR
-from app.ml.data_pipeline import fetch_market_data, infer_currency, sanitize_ticker_for_filename
+from app.ml.data_pipeline import _yahoo_reachable, fetch_market_data, infer_currency, sanitize_ticker_for_filename
 
 logger = logging.getLogger(__name__)
 
@@ -56,16 +56,20 @@ def fetch_50y_history(ticker: str) -> Tuple[pd.DataFrame, Dict[str, Any]]:
     safe_name = sanitize_ticker_for_filename(clean_ticker)
     cache_path = CACHE_DIR / f"{safe_name}_50y.parquet"
     df: pd.DataFrame | None = None
+    history_source = "yahoo_max_history"
+    is_5y_fallback = False
 
     if cache_path.exists():
         mtime = datetime.fromtimestamp(cache_path.stat().st_mtime, tz=timezone.utc)
-        if (datetime.now(timezone.utc) - mtime).total_seconds() < 12 * 3600:
+        age_sec = (datetime.now(timezone.utc) - mtime).total_seconds()
+        if age_sec < 12 * 3600 or not _yahoo_reachable():
             try:
                 df = pd.read_parquet(cache_path)
+                history_source = "cached_50y_parquet"
             except Exception:
                 df = None
 
-    if df is None or df.empty:
+    if (df is None or df.empty) and _yahoo_reachable():
         try:
             raw = yf.download(clean_ticker, period="max", interval="1d", progress=False, auto_adjust=True)
             if isinstance(raw.columns, pd.MultiIndex):
@@ -76,11 +80,14 @@ def fetch_50y_history(ticker: str) -> Tuple[pd.DataFrame, Dict[str, Any]]:
                 cutoff_50y = pd.Timestamp.now() - pd.DateOffset(years=50)
                 df = raw.loc[raw.index >= cutoff_50y]
                 df.to_parquet(cache_path)
+                history_source = "yahoo_max_history"
         except Exception as exc:
             logger.warning("50y yfinance download failed for %s: %s", clean_ticker, exc)
 
     if df is None or df.empty:
         df, _ = fetch_market_data(clean_ticker, period="5y")
+        history_source = "5y_fallback_window"
+        is_5y_fallback = True
 
     df = df.sort_index()
     close = df["Close"].astype(float)
@@ -121,12 +128,20 @@ def fetch_50y_history(ticker: str) -> Tuple[pd.DataFrame, Dict[str, Any]]:
     ]
 
     _, ccy_sym = infer_currency(clean_ticker)
+    coverage_disclosure = (
+        f"5Y fallback dataset only ({years_covered:.1f}Y: {start_dt.strftime('%Y-%m-%d')} to {end_dt.strftime('%Y-%m-%d')}); full 50Y history unavailable offline."
+        if is_5y_fallback
+        else f"Exchange listing coverage: {years_covered:.1f}Y ({start_dt.strftime('%Y-%m-%d')} to {end_dt.strftime('%Y-%m-%d')}); earlier decades excluded where asset was unlisted."
+    )
     study = {
         "ticker": clean_ticker,
         "currency_symbol": ccy_sym,
         "start_date": start_dt.strftime("%Y-%m-%d"),
         "end_date": end_dt.strftime("%Y-%m-%d"),
         "years_covered": round(years_covered, 1),
+        "history_source": history_source,
+        "is_5y_fallback": is_5y_fallback,
+        "coverage_disclosure": coverage_disclosure,
         "total_trading_days": int(len(df)),
         "all_time_high": round(ath, 2),
         "all_time_low": round(atl, 2),
@@ -177,6 +192,13 @@ def check_event_risk(ticker: str) -> Dict[str, Any]:
             "event_label": "Index / Broad ETF — no single-issuer earnings jump risk",
         }
 
+    if not _yahoo_reachable():
+        return {
+            "event_risk_active": False,
+            "days_to_earnings": None,
+            "event_label": "No imminent binary earnings event detected (live calendar offline)",
+        }
+
     try:
         cal = yf.Ticker(clean_ticker).calendar
         if isinstance(cal, dict) and "Earnings Date" in cal and cal["Earnings Date"]:
@@ -216,75 +238,78 @@ def fetch_news_and_current_affairs(ticker: str) -> Dict[str, Any]:
     headlines: List[Dict[str, Any]] = []
 
     # 1. Company-specific news via yfinance
-    try:
-        t_obj = yf.Ticker(clean_ticker)
-        raw_news = getattr(t_obj, "news", []) or []
-        for item in raw_news[:8]:
-            content = item.get("content", item)
-            title = content.get("title") or item.get("title") or ""
-            if not title:
-                continue
-            provider = (
-                (content.get("provider") or {}).get("displayName")
-                or item.get("publisher")
-                or "Market Wire"
-            )
-            link = (content.get("canonicalUrl") or {}).get("url") or item.get("link") or ""
-            pub = content.get("pubDate") or ""
-            score = _score_headline(title)
-            headlines.append(
-                {
-                    "title": title,
-                    "source": provider,
-                    "category": "Company News",
-                    "published_at": str(pub)[:16],
-                    "sentiment_score": round(score, 2),
-                    "sentiment_label": "BULLISH" if score > 0.1 else "BEARISH" if score < -0.1 else "NEUTRAL",
-                    "url": link,
-                }
-            )
-    except Exception as exc:
-        logger.debug("Company news fetch skipped/failed for %s: %s", clean_ticker, exc)
+    if _yahoo_reachable():
+        try:
+            t_obj = yf.Ticker(clean_ticker)
+            raw_news = getattr(t_obj, "news", []) or []
+            for item in raw_news[:8]:
+                content = item.get("content", item)
+                title = content.get("title") or item.get("title") or ""
+                if not title:
+                    continue
+                provider = (
+                    (content.get("provider") or {}).get("displayName")
+                    or item.get("publisher")
+                    or "Market Wire"
+                )
+                link = (content.get("canonicalUrl") or {}).get("url") or item.get("link") or ""
+                pub = content.get("pubDate") or ""
+                score = _score_headline(title)
+                headlines.append(
+                    {
+                        "title": title,
+                        "source": provider,
+                        "category": "Company News",
+                        "published_at": str(pub)[:16],
+                        "sentiment_score": round(score, 2),
+                        "sentiment_label": "BULLISH" if score > 0.1 else "BEARISH" if score < -0.1 else "NEUTRAL",
+                        "url": link,
+                    }
+                )
+        except Exception as exc:
+            logger.debug("Company news fetch skipped/failed for %s: %s", clean_ticker, exc)
 
     # 2. Macro & Current Affairs RSS
-    try:
-        rss_url = f"https://news.google.com/rss/search?q={clean_ticker}+stock+OR+Federal+Reserve+market+economy&hl=en-US&gl=US&ceid=US:en"
-        with httpx.Client(timeout=2.5) as client:
-            resp = client.get(rss_url)
-            if resp.status_code == 200 and resp.text:
-                root = ET.fromstring(resp.text)
-                for item in root.findall(".//item")[:6]:
-                    title = (item.findtext("title") or "").strip()
-                    pub = (item.findtext("pubDate") or "").strip()
-                    link = (item.findtext("link") or "").strip()
-                    if title and not any(h["title"] == title for h in headlines):
-                        score = _score_headline(title)
-                        headlines.append(
-                            {
-                                "title": title,
-                                "source": "Current Affairs / Macro",
-                                "category": "Current Affairs",
-                                "published_at": pub[:16],
-                                "sentiment_score": round(score, 2),
-                                "sentiment_label": "BULLISH" if score > 0.1 else "BEARISH" if score < -0.1 else "NEUTRAL",
-                                "url": link,
-                            }
-                        )
-    except Exception as exc:
-        logger.debug("Current affairs RSS fetch skipped/failed: %s", exc)
+    if _yahoo_reachable():
+        try:
+            rss_url = f"https://news.google.com/rss/search?q={clean_ticker}+stock+OR+Federal+Reserve+market+economy&hl=en-US&gl=US&ceid=US:en"
+            with httpx.Client(timeout=2.5) as client:
+                resp = client.get(rss_url)
+                if resp.status_code == 200 and resp.text:
+                    root = ET.fromstring(resp.text)
+                    for item in root.findall(".//item")[:6]:
+                        title = (item.findtext("title") or "").strip()
+                        pub = (item.findtext("pubDate") or "").strip()
+                        link = (item.findtext("link") or "").strip()
+                        if title and not any(h["title"] == title for h in headlines):
+                            score = _score_headline(title)
+                            headlines.append(
+                                {
+                                    "title": title,
+                                    "source": "Current Affairs / Macro",
+                                    "category": "Current Affairs",
+                                    "published_at": pub[:16],
+                                    "sentiment_score": round(score, 2),
+                                    "sentiment_label": "BULLISH" if score > 0.1 else "BEARISH" if score < -0.1 else "NEUTRAL",
+                                    "url": link,
+                                }
+                            )
+        except Exception as exc:
+            logger.debug("Current affairs RSS fetch skipped/failed: %s", exc)
 
     # 3. Macro Market Snapshot (^GSPC, ^VIX, ^TNX)
     macro_snapshot: Dict[str, Any] = {}
-    for sym, name in [("^GSPC", "S&P 500"), ("^VIX", "VIX Fear Index"), ("^TNX", "US 10Y Yield %")]:
-        try:
-            hist = yf.Ticker(sym).history(period="5d")
-            if not hist.empty and len(hist) >= 2:
-                last_val = float(hist["Close"].iloc[-1])
-                prev_val = float(hist["Close"].iloc[-2])
-                chg_pct = (last_val / max(1e-6, prev_val) - 1.0) * 100.0
-                macro_snapshot[name] = {"value": round(last_val, 2), "change_pct": round(chg_pct, 2)}
-        except Exception:
-            pass
+    if _yahoo_reachable():
+        for sym, name in [("^GSPC", "S&P 500"), ("^VIX", "VIX Fear Index"), ("^TNX", "US 10Y Yield %")]:
+            try:
+                hist = yf.Ticker(sym).history(period="5d")
+                if not hist.empty and len(hist) >= 2:
+                    last_val = float(hist["Close"].iloc[-1])
+                    prev_val = float(hist["Close"].iloc[-2])
+                    chg_pct = (last_val / max(1e-6, prev_val) - 1.0) * 100.0
+                    macro_snapshot[name] = {"value": round(last_val, 2), "change_pct": round(chg_pct, 2)}
+            except Exception:
+                pass
 
     live_feed = len(headlines) > 0
     if not headlines:
@@ -306,6 +331,7 @@ def fetch_news_and_current_affairs(ticker: str) -> Dict[str, Any]:
     return {
         "ticker": clean_ticker,
         "live_feed_connected": live_feed,
+        "point_in_time_warning": "Retrieval-time headline snapshot only; excluded from historical walk-forward model training (no PIT news archive).",
         "overall_sentiment_score": round(avg_sent, 3),
         "overall_sentiment_label": overall_label,
         "headline_count": len(headlines),
