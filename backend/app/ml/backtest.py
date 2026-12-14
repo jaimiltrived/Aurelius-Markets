@@ -30,10 +30,12 @@ def run_walk_forward_backtest(
             "equity_curve": [],
         }
 
-    cost_rate = settings.TRANSACTION_COST_BPS / 10_000.0
+    cost_rate = (settings.TRANSACTION_COST_BPS + 2.0) / 10_000.0  # commission + 2 bps slippage
     probs = oof["calibrated_prob"].values
     regimes = oof["regime"].values
     next_rets = oof["next_return"].values
+    # Realistic execution: enter at next session Open -> exit at next session Close (falls back only in legacy fixtures)
+    exec_rets = oof["next_open_to_close"].values if "next_open_to_close" in oof.columns else next_rets
 
     # Strictly causal conviction + regime core overlay:
     # 1) Smooth daily probability via causal EMA to curb high-cost daily whipsaws.
@@ -68,9 +70,9 @@ def run_walk_forward_backtest(
             prev_pos = target
         positions[i] = prev_pos
 
-    # Deduct transaction cost on position changes
+    # Deduct transaction cost + slippage on position changes against realistic Open->Close execution
     pos_changes = np.abs(np.diff(positions, prepend=0.0))
-    strat_rets = positions * next_rets - pos_changes * cost_rate
+    strat_rets = positions * exec_rets - pos_changes * cost_rate
 
     strat_equity = 100.0 * np.cumprod(1.0 + strat_rets)
     bench_equity = 100.0 * np.cumprod(1.0 + next_rets)
