@@ -13,9 +13,9 @@ class ProbabilityCalibrator:
     """
 
     def __init__(self):
-        self.cal_version: str = "v2"
+        self.cal_version: str = "v3"
         self.isotonic = IsotonicRegression(y_min=0.02, y_max=0.98, out_of_bounds="clip")
-        self.platt = LogisticRegression(C=5.0, solver="lbfgs")
+        self.platt = LogisticRegression(alpha=0.2, solver="lbfgs")
         self.method: str = "none"
         self.is_fitted = False
         self.raw_mean: float = 0.5
