@@ -60,7 +60,7 @@ def compute_uncertainty_and_meta(
         y_meta = oof["y_true"].values
         split = int(len(X_meta) * 0.6)
         if len(np.unique(y_meta[:split])) > 1 and len(np.unique(y_meta[split:])) > 1:
-            meta_clf = LogisticRegression(C=0.5, max_iter=300, random_state=42)
+            meta_clf = LogisticRegression(alpha=2.0, max_iter=300, random_state=42)
             meta_clf.fit(X_meta[:split], y_meta[:split])
             val_probs = meta_clf.predict_proba(X_meta[split:])[:, 1]
             meta_metrics = evaluate_probabilistic_metrics(y_meta[split:], val_probs)

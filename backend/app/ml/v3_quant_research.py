@@ -37,7 +37,7 @@ def compute_quant_research(ticker: str) -> Dict[str, Any]:
             b_ret = np.log(bdf["Close"].astype(float) / bdf["Close"].astype(float).shift(1)).dropna()
             if exchange != "US" and sym in {"SPY", "^VIX", "^TNX"}:
                 b_ret = b_ret.shift(1)
-            joined = pd.concat([ret.rename("asset"), b_ret.rename("bench")], axis=1).dropna()
+            joined = pd.concat([ret.rename("asset"), b_ret.rename("bench")], axis=1, sort=False).dropna()
             if len(joined) >= 120:
                 corr_20d = float(joined["asset"].tail(20).corr(joined["bench"].tail(20)))
                 corr_120d = float(joined["asset"].tail(120).corr(joined["bench"].tail(120)))

@@ -36,7 +36,10 @@ def compute_risk_profile(ticker: str) -> Dict[str, Any]:
     running_max = equity.cummax()
     max_dd_1y_pct = float(((equity / running_max) - 1.0).min() * 100.0)
 
-    # Estimate multivariate sensitivities (Market, VIX, 10Y Rates) via OLS for Scenario Lab
+    # Estimate multivariate OLS sensitivities over aligned trailing 252 sessions:
+    # - beta_mkt: % asset return per 1% benchmark move (dimensionless)
+    # - beta_vix: decimal asset return per 1.0 decimal VIX move (equivalently % per 100% VIX move)
+    # - beta_tnx: decimal asset return per +1.0 pp change in ^TNX yield -> multiply by (rate_shock_pp * 100) for % impact
     exchange = infer_exchange(clean_ticker)
     bench_sym = "^NSEI" if exchange == "INDIA" else "SPY"
 
@@ -54,7 +57,7 @@ def compute_risk_profile(ticker: str) -> Dict[str, Any]:
             v_r = v_r.shift(1)
             t_d = t_d.shift(1)
 
-        panel = pd.concat([rets.rename("y"), b_r.rename("mkt"), v_r.rename("vix"), t_d.rename("tnx")], axis=1).dropna().tail(252)
+        panel = pd.concat([rets.rename("y"), b_r.rename("mkt"), v_r.rename("vix"), t_d.rename("tnx")], axis=1, sort=False).dropna().tail(252)
         if len(panel) >= 60:
             X = np.column_stack([np.ones(len(panel)), panel["mkt"].values, panel["vix"].values, panel["tnx"].values])
             coef, _, _, _ = np.linalg.lstsq(X, panel["y"].values, rcond=None)
