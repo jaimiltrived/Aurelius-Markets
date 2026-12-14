@@ -19,6 +19,7 @@ import type {
   MarketOverviewResponse,
 } from '../types';
 import { formatPrice, getCurrencySymbol } from '../utils/currency';
+import { ResearchAnalystTerminal } from './ResearchAnalystTerminal';
 
 interface Props {
   ticker: string;
@@ -218,6 +219,9 @@ export const MarketGraphAndLlama: React.FC<Props> = ({ ticker, market }) => {
 
   return (
     <div className="space-y-6">
+      {/* Milestone 6: Evidence-Grounded AI Financial Research Terminal */}
+      <ResearchAnalystTerminal ticker={ticker} />
+
       {/* Market Price + SMA20 + SMA50 Graph */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 shadow-lg">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">

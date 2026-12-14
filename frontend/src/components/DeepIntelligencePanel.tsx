@@ -84,14 +84,22 @@ export const DeepIntelligencePanel: React.FC<Props> = ({ data }) => {
                 50-Year Secular Chart Study ({study_50y.start_date} &rarr; {study_50y.end_date}, {study_50y.years_covered} Years)
               </h3>
               <p className="text-xs text-slate-400">
-                Full available historical price trajectory, secular CAGR, ATH drawdown, and 200-day SMA regime
+                {study_50y.coverage_disclosure ||
+                  'Full available historical price trajectory, secular CAGR, ATH drawdown, and 200-day SMA regime'}
               </p>
             </div>
           </div>
 
-          <span className="rounded-full border border-sky-500/30 bg-sky-500/15 px-3 py-1 text-xs font-semibold text-sky-300">
-            {study_50y.secular_verdict}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {study_50y.is_5y_fallback && (
+              <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300">
+                5Y FALLBACK WINDOW
+              </span>
+            )}
+            <span className="rounded-full border border-sky-500/30 bg-sky-500/15 px-3 py-1 text-xs font-semibold text-sky-300">
+              {study_50y.secular_verdict}
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3 text-xs font-mono sm:grid-cols-6">
@@ -217,6 +225,12 @@ export const DeepIntelligencePanel: React.FC<Props> = ({ data }) => {
               {news_current_affairs.overall_sentiment_score.toFixed(2)})
             </span>
           </div>
+
+          {news_current_affairs.point_in_time_warning && (
+            <p className="rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-1.5 text-[11px] text-slate-400">
+              {news_current_affairs.point_in_time_warning}
+            </p>
+          )}
 
           {Object.keys(news_current_affairs.macro_current_affairs || {}).length > 0 && (
             <div className="grid grid-cols-3 gap-2 text-xs font-mono">

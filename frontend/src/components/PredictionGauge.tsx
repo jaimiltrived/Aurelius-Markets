@@ -34,14 +34,18 @@ export const PredictionGauge: React.FC<Props> = ({ prediction }) => {
                 className={`rounded px-2 py-0.5 text-[10px] font-mono font-semibold ${
                   prediction.data_source === 'synthetic_fallback'
                     ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
-                    : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                    : prediction.data_source === 'stale_parquet_cache'
+                      ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                      : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                 }`}
               >
                 {prediction.data_source === 'yahoo_finance_live'
                   ? 'LIVE DATA'
                   : prediction.data_source === 'parquet_cache'
                     ? 'VERIFIED CACHE'
-                    : 'SYNTHETIC FALLBACK'}
+                    : prediction.data_source === 'stale_parquet_cache'
+                      ? 'STALE CACHE'
+                      : 'SYNTHETIC FALLBACK'}
               </span>
             )}
             {prediction.model_disagreement && (
@@ -55,7 +59,8 @@ export const PredictionGauge: React.FC<Props> = ({ prediction }) => {
               {pct.toFixed(1)}%
             </span>
             <span className="text-xs text-slate-400">
-              Calibrated P(R<sub>t+1</sub> &gt; 5 bps)
+              P(R<sub>t+1</sub> &gt; +{(prediction.target_hurdle_pct ?? 0.05).toFixed(2)}% hurdle)
+              &bull; Sub-hurdle/Flat: {((prediction.prob_below_or_flat ?? (1 - prediction.calibrated_probability)) * 100).toFixed(1)}%
             </span>
           </div>
         </div>
@@ -88,9 +93,9 @@ export const PredictionGauge: React.FC<Props> = ({ prediction }) => {
           />
         </div>
         <div className="mt-1.5 flex justify-between text-[11px] text-slate-500 font-mono">
-          <span>0% Bearish</span>
+          <span>0% Sub-Hurdle</span>
           <span>50% Neutral</span>
-          <span>100% Bullish</span>
+          <span>100% Above Hurdle</span>
         </div>
       </div>
 
