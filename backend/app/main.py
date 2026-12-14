@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.v1.endpoints import audit, mlops, predictions, telemetry, v3_research
+from app.api.v1.endpoints import analyst, audit, backtesting, mlops, observatory, predictions, telemetry, universal, v3_research
 from app.core.config import settings
 from app.core.database import init_db
 
@@ -32,6 +32,10 @@ app.include_router(audit.router, prefix=f"{settings.API_V1_PREFIX}/audit", tags=
 app.include_router(telemetry.router, prefix=f"{settings.API_V1_PREFIX}/analytics", tags=["Analytics & Telemetry"])
 app.include_router(mlops.router, prefix=f"{settings.API_V1_PREFIX}/mlops", tags=["MLOps & Llama Analyst"])
 app.include_router(v3_research.router, prefix=f"{settings.API_V1_PREFIX}/v3", tags=["Aurelius v3.0 Research"])
+app.include_router(universal.router, prefix=f"{settings.API_V1_PREFIX}/universal", tags=["Universal Multi-Horizon Forecasting"])
+app.include_router(analyst.router, prefix=f"{settings.API_V1_PREFIX}/analyst", tags=["Evidence-Grounded AI Research Analyst"])
+app.include_router(observatory.router, prefix=f"{settings.API_V1_PREFIX}/observatory", tags=["Data Observatory & Market Providers"])
+app.include_router(backtesting.router, prefix=f"{settings.API_V1_PREFIX}/backtesting", tags=["Institutional Backtesting Engine"])
 
 
 @app.get("/health")
