@@ -11,7 +11,14 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import OperatorContext, require_mlops_operator
 from app.ml.asset_adapters import list_universal_adapters, load_adapted_asset_history, resolve_universal_adapter
-from app.ml.global_equity_engine import get_global_equity_benchmarks, predict_global_equity
+from app.ml.global_equity_engine import (
+    activate_global_equity_production_snapshot,
+    get_active_production_pointer,
+    get_cached_or_disk_global_equity_signal,
+    get_global_equity_benchmarks,
+    predict_global_equity,
+)
+from app.ml.llama_analyst import analyze_global_equity_with_local_llm, check_llama_status
 from app.ml.pit_intelligence import (
     get_symbol_data_intelligence_report,
     ingest_pit_fundamental_records,
@@ -19,7 +26,12 @@ from app.ml.pit_intelligence import (
     register_constituent_entries,
 )
 from app.ml.universal_forecast import generate_universal_multi_horizon_forecast
-from app.models.db_models import GlobalEquityBenchmarkSnapshot, GovernanceEvent, UniversalForecastRecord
+from app.models.db_models import (
+    GlobalEquityBenchmarkSnapshot,
+    GovernanceEvent,
+    ModelRegistryEntry,
+    UniversalForecastRecord,
+)
 
 router = APIRouter()
 
@@ -263,7 +275,7 @@ def get_global_equity_forecast(
     paired with stock-specific probability calibration, exchange identification, regime detection, and tail risk analytics.
     """
     h_list = [h.strip().upper() for h in horizons.split(",") if h.strip()]
-    res = predict_global_equity(symbol, horizons=h_list)
+    res = predict_global_equity(symbol, horizons=h_list, db=db)
 
     if log_store:
         inst = res["instrument"]
@@ -329,13 +341,66 @@ def get_global_equity_forecast(
 @router.get("/global-equity/benchmarks")
 def get_global_equity_segmented_benchmarks(
     horizons: str = Query("1D,5D,1M,3M", description="Comma-separated horizons to benchmark"),
+    db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """
     Return honest, purged walk-forward OOS directional accuracy and Brier benchmarks
     segmented separately by Exchange (NSE, BSE, US), Stock, and Horizon vs the 80% target.
     """
     h_list = [h.strip().upper() for h in horizons.split(",") if h.strip()]
-    return get_global_equity_benchmarks(horizons=h_list, force_retrain=False)
+    return get_global_equity_benchmarks(horizons=h_list, force_retrain=False, db=db)
+
+
+def _sync_global_equity_registry_champions(
+    db: Session,
+    bm: Dict[str, Any],
+    snapshot_id: str,
+    actor: str,
+    action: str = "PROMOTE",
+) -> None:
+    u_hash = str(bm.get("universe_hash", "unknown"))
+    now_utc = datetime.now(timezone.utc)
+    for hc, hv in (bm.get("by_horizon") or {}).items():
+        if not hv.get("supported"):
+            continue
+        reg_ticker = f"GLOBAL_EQUITY_{hc}"
+        db.query(ModelRegistryEntry).filter(
+            ModelRegistryEntry.ticker == reg_ticker,
+            ModelRegistryEntry.stage == "CHAMPION",
+        ).update({"stage": "ARCHIVED"})
+        ov = hv.get("overall") or {}
+        entry = ModelRegistryEntry(
+            ticker=reg_ticker,
+            model_version=f"{hv.get('model_version', f'global-shared-v2-{hc}')}-{u_hash[:6]}",
+            model_family="SharedMultiStockEnsemble (XGB+HGB+RF+LR+PyTorchNN)",
+            stage="CHAMPION",
+            dataset_hash=u_hash,
+            config_hash=snapshot_id[:16],
+            config_json=json.dumps({"horizon": hc, "calibration": hv.get("calibration_method"), "snapshot_id": snapshot_id}),
+            artifact_path=str(bm.get("by_horizon", {}).get(hc, {}).get("artifact_path") or f"global_{u_hash}_{hc}.pkl"),
+            brier_score=float(ov.get("brier_score") or 0.25),
+            ece_score=float(ov.get("ece_score") or 0.05),
+            log_loss=float(ov.get("log_loss") or 0.69),
+            roc_auc=float(ov.get("roc_auc") or 0.5),
+            accuracy=float((ov.get("directional_accuracy_pct") or 50.0) / 100.0),
+            sharpe_ratio=0.0,
+            psi_score=0.0,
+            training_duration_sec=0.0,
+            component_metrics_json=json.dumps(hv.get("model_comparison", {})),
+            promoted_at=now_utc,
+        )
+        db.add(entry)
+    db.add(
+        GovernanceEvent(
+            ticker="GLOBAL_EQUITY",
+            action=action,
+            model_version=str((bm.get("by_horizon", {}).get(bm.get("primary_horizon") or "1D", {}) or {}).get("model_version", "global-shared-v2")),
+            previous_stage="ACTIVE",
+            new_stage="CHAMPION",
+            rationale=f"Promoted Global Shared Equity production snapshot {snapshot_id} (universe {u_hash}).",
+            actor=actor,
+        )
+    )
 
 
 @router.post("/global-equity/retrain")
@@ -344,9 +409,9 @@ def retrain_global_equity_engine(
     operator: OperatorContext = Depends(require_mlops_operator),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Operator-protected endpoint to rebuild the shared equity pool, run untouched holdout benchmarks, and persist an immutable governance snapshot."""
+    """Operator-protected endpoint to rebuild the shared equity pool, persist disk artifacts, and promote an immutable governance snapshot."""
     h_list = [h.strip().upper() for h in horizons.split(",") if h.strip()]
-    bm = get_global_equity_benchmarks(horizons=h_list, force_retrain=True)
+    bm = get_global_equity_benchmarks(horizons=h_list, force_retrain=True, db=db)
     prim_h = bm.get("primary_horizon") or "1D"
     m_ver = (bm.get("by_horizon", {}).get(prim_h, {}) or {}).get("model_version", "global-shared-v2")
     model_comp = {hc: hv.get("model_comparison", {}) for hc, hv in bm.get("by_horizon", {}).items() if hv.get("supported")}
@@ -363,14 +428,27 @@ def retrain_global_equity_engine(
     db.add(snap)
     db.commit()
     db.refresh(snap)
+
+    _sync_global_equity_registry_champions(db, bm, snapshot_id=snap.snapshot_id, actor=operator.actor, action="PROMOTE")
+    db.commit()
+
+    ptr = activate_global_equity_production_snapshot(
+        snapshot_id=snap.snapshot_id,
+        universe_hash=str(bm["universe_hash"]),
+        model_version=str(m_ver),
+        horizons=[hc for hc, hv in bm.get("by_horizon", {}).items() if hv.get("supported")],
+        actor=operator.actor,
+        action="PROMOTE",
+    )
     bm["snapshot_id"] = snap.snapshot_id
+    bm["active_production"] = ptr
     return bm
 
 
 @router.get("/global-equity/monitoring")
 def get_global_equity_live_monitoring(db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Compare live settled predictions against untouched holdout benchmarks and surface immutable governance snapshots."""
-    bm = get_global_equity_benchmarks(horizons=["1D", "5D", "1M"], force_retrain=False)
+    """Compare live settled predictions against untouched holdout benchmarks and surface active production artifacts & snapshots."""
+    bm = get_global_equity_benchmarks(horizons=["1D", "5D", "1M"], force_retrain=False, db=db)
     live_rows = (
         db.query(UniversalForecastRecord)
         .filter(UniversalForecastRecord.model_version.like("global-shared-%"))
@@ -405,6 +483,7 @@ def get_global_equity_live_monitoring(db: Session = Depends(get_db)) -> Dict[str
         "live_brier_score": live_brier,
         "holdout_primary_accuracy_pct": holdout_acc,
         "degradation_alert": degradation_alert,
+        "active_production": get_active_production_pointer(),
         "snapshots": [
             {
                 "snapshot_id": s.snapshot_id,
@@ -434,13 +513,23 @@ def rollback_global_equity_snapshot(
     if snap is None:
         raise HTTPException(status_code=404, detail=f"Benchmark snapshot '{snapshot_id}' not found.")
 
+    snap_horizons = json.loads(snap.horizons_json) if snap.horizons_json else ["1D", "5D", "1M", "3M"]
+    ptr = activate_global_equity_production_snapshot(
+        snapshot_id=snap.snapshot_id,
+        universe_hash=snap.universe_hash,
+        model_version=snap.model_version,
+        horizons=snap_horizons,
+        actor=operator.actor,
+        action="ROLLBACK",
+    )
+
     ev = GovernanceEvent(
         ticker="GLOBAL_EQUITY",
         action="ROLLBACK",
         model_version=snap.model_version,
         previous_stage="ACTIVE",
         new_stage="ROLLED_BACK",
-        rationale=f"Rolled back global equity governance target to snapshot {snap.snapshot_id} (universe {snap.universe_hash}).",
+        rationale=f"Rolled back global equity production pointer to snapshot {snap.snapshot_id} (universe {snap.universe_hash}).",
         actor=operator.actor,
     )
     db.add(ev)
@@ -450,6 +539,7 @@ def rollback_global_equity_snapshot(
         "snapshot_id": snap.snapshot_id,
         "model_version": snap.model_version,
         "universe_hash": snap.universe_hash,
+        "active_production": ptr,
         "event_id": ev.event_id,
         "actor": operator.actor,
     }
@@ -467,6 +557,100 @@ class PITNewsBatchRequest(BaseModel):
 
 class ConstituentBatchRequest(BaseModel):
     entries: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class AutonomousConfigRequest(BaseModel):
+    enabled: Optional[bool] = None
+    interval_minutes: Optional[int] = Field(default=None, ge=5, le=1440)
+    max_model_age_hours: Optional[float] = Field(default=None, ge=1.0, le=168.0)
+
+
+@router.get("/global-equity/autonomous/status")
+def get_autonomous_training_status() -> Dict[str, Any]:
+    """Inspect the autonomous self-training, audit-settlement, and gated-promotion daemon status."""
+    from app.ml.autonomous_trainer import autonomous_coordinator
+
+    return autonomous_coordinator.get_status()
+
+
+@router.post("/global-equity/autonomous/trigger")
+def trigger_autonomous_training_cycle(
+    force_retrain: bool = Query(False, description="Force full Global Equity + watchlist retrain cycle"),
+    horizons: str = Query("1D,5D,1M,3M", description="Comma-separated horizons for autonomous cycle"),
+    operator: OperatorContext = Depends(require_mlops_operator),
+) -> Dict[str, Any]:
+    """Operator-protected immediate trigger for an autonomous settlement + training + gated-promotion cycle."""
+    from app.ml.autonomous_trainer import autonomous_coordinator
+
+    h_list = [h.strip().upper() for h in horizons.split(",") if h.strip()]
+    res = autonomous_coordinator.run_cycle_once(force_retrain=force_retrain, horizons=h_list)
+    res["triggered_by"] = operator.actor
+    return res
+
+
+@router.post("/global-equity/autonomous/config")
+def configure_autonomous_training(
+    payload: AutonomousConfigRequest,
+    operator: OperatorContext = Depends(require_mlops_operator),
+) -> Dict[str, Any]:
+    """Toggle autonomous background auto-training or adjust refresh intervals."""
+    from app.ml.autonomous_trainer import autonomous_coordinator
+
+    st = autonomous_coordinator.set_config(
+        enabled=payload.enabled,
+        interval_minutes=payload.interval_minutes,
+        max_model_age_hours=payload.max_model_age_hours,
+    )
+    st["updated_by"] = operator.actor
+    return st
+
+
+class GlobalEquityLLMExplainRequest(BaseModel):
+    question: Optional[str] = None
+    horizons: str = Field(default="1D,5D,1M,3M")
+    model_name: Optional[str] = None
+    ollama_url: Optional[str] = None
+
+
+@router.post("/global-equity/explain/{symbol}")
+def explain_global_equity_with_local_llm(
+    symbol: str,
+    payload: GlobalEquityLLMExplainRequest | None = None,
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Link the Shared Global Multi-Stock Equity Engine + PIT Data Intelligence directly with local Ollama LLM,
+    returning grounded multi-horizon reasoning with strict numeric hallucination verification.
+    """
+    req = payload or GlobalEquityLLMExplainRequest()
+    h_list = [h.strip().upper() for h in req.horizons.split(",") if h.strip()]
+    forecast_res = get_cached_or_disk_global_equity_signal(symbol, horizons=h_list, db=db)
+    if forecast_res is None:
+        forecast_res = predict_global_equity(symbol, horizons=h_list, db=db)
+
+    canon_sym = forecast_res.get("instrument", {}).get("symbol", symbol.upper().strip())
+    try:
+        data_intel = get_symbol_data_intelligence_report(db, symbol=canon_sym)
+    except Exception:
+        data_intel = None
+
+    bm = None
+    try:
+        bm = get_global_equity_benchmarks(horizons=h_list, force_retrain=False, db=db)
+    except Exception:
+        bm = None
+
+    out = analyze_global_equity_with_local_llm(
+        symbol=canon_sym,
+        forecast_payload=forecast_res,
+        data_intel=data_intel,
+        benchmarks=bm,
+        user_question=req.question,
+        model_name=req.model_name,
+        ollama_url=req.ollama_url,
+    )
+    out["llama_status"] = check_llama_status(req.ollama_url)
+    return out
 
 
 @router.get("/data-intelligence/{symbol}")
