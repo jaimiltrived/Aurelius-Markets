@@ -4,6 +4,7 @@ import type {
   AnalystSessionSummary,
   AssetCompareResponse,
   AuditTrailItem,
+  AutonomousStatusResponse,
   BacktestCompareResponse,
   BacktestResponse,
   ChallengerTrainPayload,
@@ -14,6 +15,7 @@ import type {
   FeatureDriftResponse,
   GlobalEquityBenchmarksResponse,
   GlobalEquityForecastResponse,
+  GlobalEquityLLMExplainResponse,
   GlobalEquityMonitoringResponse,
   InstitutionalBacktestResponse,
   SymbolDataIntelligenceResponse,
@@ -326,5 +328,34 @@ export const api = {
   getSymbolDataIntelligence: (symbol: string, asOfUtc?: string) =>
     fetchJson<SymbolDataIntelligenceResponse>(
       `${API_BASE}/universal/data-intelligence/${encodeURIComponent(symbol)}${asOfUtc ? `?as_of_utc=${encodeURIComponent(asOfUtc)}` : ''}`
+    ),
+
+  explainGlobalEquityLocalLLM: (symbol: string, question?: string, horizons = '1D,5D,1M,3M') =>
+    fetchJson<GlobalEquityLLMExplainResponse>(
+      `${API_BASE}/universal/global-equity/explain/${encodeURIComponent(symbol)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: question || null, horizons }),
+      }
+    ),
+
+  getAutonomousStatus: () =>
+    fetchJson<AutonomousStatusResponse>(`${API_BASE}/universal/global-equity/autonomous/status`),
+
+  triggerAutonomousCycle: (forceRetrain = false, horizons = '1D,5D,1M,3M') =>
+    fetchJson<{ status: string; actions?: string[]; state: AutonomousStatusResponse }>(
+      `${API_BASE}/universal/global-equity/autonomous/trigger?force_retrain=${forceRetrain ? 'true' : 'false'}&horizons=${encodeURIComponent(horizons)}`,
+      { method: 'POST', headers: mutationHeaders() }
+    ),
+
+  configureAutonomous: (payload: { enabled?: boolean; interval_minutes?: number; max_model_age_hours?: number }) =>
+    fetchJson<AutonomousStatusResponse>(
+      `${API_BASE}/universal/global-equity/autonomous/config`,
+      {
+        method: 'POST',
+        headers: mutationHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      }
     ),
 };
