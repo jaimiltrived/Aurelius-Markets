@@ -1528,3 +1528,73 @@ export interface AutonomousStatusResponse {
     promoted_at_utc?: string;
   } | null;
 }
+
+export interface OrderBlockZone {
+  id: string;
+  type: 'BULLISH_OB' | 'BEARISH_OB';
+  start_date: string;
+  end_date: string;
+  zone_low: number;
+  zone_high: number;
+  invalidation_price: number;
+  target_price: number;
+  risk_reward: number;
+  displacement_atr: number;
+  mitigated: boolean;
+  inside_zone: boolean;
+  distance_pct: number;
+}
+
+export interface OrderBlockBoardRow {
+  rank: number;
+  rank_delta: number;
+  ticker: string;
+  name: string;
+  sector: string;
+  category: string;
+  exchange: string;
+  currency_code: string;
+  currency_symbol: string;
+  last_close: number;
+  change_1d_pct: number;
+  volume_spike_ratio: number;
+  strength_score: number;
+  ob_bias: string;
+  active_ob_type: string;
+  active_ob_low: number | null;
+  active_ob_high: number | null;
+  invalidation_price: number | null;
+  risk_reward: number | null;
+  displacement_atr: number | null;
+  inside_ob: boolean;
+  bsl_level: number | null;
+  ssl_level: number | null;
+  buildup_tag?: string;
+  rule_label?: string;
+  conviction_pct?: number;
+  s1?: number;
+  s2?: number;
+  s3?: number;
+  r1?: number;
+  r2?: number;
+  r3?: number;
+  ema20?: number;
+  vwap_20?: number;
+  risk_pct?: number;
+  sparkline?: number[];
+  vol_bars?: number[];
+  as_of_date: string;
+  ml_up_prob_pct?: number;
+  ml_signal?: string;
+}
+
+export interface OrderBlockSectorFlowItem {
+  sector: string;
+  stock_count: number;
+  avg_change_pct: number;
+  bullish_pct: number;
+  net_strength: number;
+  top_ticker: string;
+  top_change_pct: number;
+}
+
