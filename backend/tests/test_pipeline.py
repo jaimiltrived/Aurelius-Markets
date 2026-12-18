@@ -2278,3 +2278,25 @@ def test_autonomous_coordinator_rbac_and_config():
     autonomous_coordinator.set_config(enabled=True, interval_minutes=180)
 
 
+def test_orderblock_terminal_and_chart_endpoints():
+    """Verify Market Picture breadth, Sector Flow, Dual OB Boards & SMC zone chart endpoints."""
+    from fastapi.testclient import TestClient
+
+    client = TestClient(app)
+    r_term = client.get("/api/v1/analytics/orderblock/terminal?exchange=ALL")
+    assert r_term.status_code == 200
+    term = r_term.json()
+    assert term["total_scanned"] >= 5
+    assert "bullish_breadth_pct" in term["market_picture"]
+    assert len(term["sector_flow"]) >= 1
+    assert len(term["bullish_board"]) >= 1
+
+    r_chart = client.get("/api/v1/analytics/orderblock/chart/RELIANCE.NS?days=60")
+    assert r_chart.status_code == 200
+    ch = r_chart.json()
+    assert ch["currency_symbol"] == "₹"
+    assert ch["data_source"] != "synthetic_fallback"
+    assert len(ch["candles"]) >= 30
+    assert ch["bsl_level"] >= ch["ssl_level"]
+
+
