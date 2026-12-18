@@ -24,6 +24,8 @@ import type {
   MarketOverviewResponse,
   MarketScreenerResponse,
   ModelOverviewItem,
+  OrderBlockChartResponse,
+  OrderBlockTerminalResponse,
   PortfolioRiskResponse,
   PredictionResponse,
   RegistryEntry,
@@ -357,5 +359,15 @@ export const api = {
         headers: mutationHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload),
       }
+    ),
+
+  getOrderBlockTerminal: (exchange: 'ALL' | 'INDIA' | 'US' = 'ALL', sector?: string | null, refresh = false) =>
+    fetchJson<OrderBlockTerminalResponse>(
+      `${API_BASE}/analytics/orderblock/terminal?exchange=${encodeURIComponent(exchange)}${sector ? `&sector=${encodeURIComponent(sector)}` : ''}&refresh=${refresh ? 'true' : 'false'}`
+    ),
+
+  getOrderBlockChart: (ticker: string, days = 90) =>
+    fetchJson<OrderBlockChartResponse>(
+      `${API_BASE}/analytics/orderblock/chart/${encodeURIComponent(ticker)}?days=${days}`
     ),
 };
