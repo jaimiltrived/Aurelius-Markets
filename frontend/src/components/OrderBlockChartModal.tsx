@@ -218,3 +218,224 @@ export const OrderBlockChartModal: React.FC<Props> = ({
                       );
                     })()}
                   </g>
+                )}
+
+                {chart.ssl_level !== null && (
+                  <g>
+                    {(() => {
+                      const y =
+                        PAD_T +
+                        ((visibleData.topP - chart.ssl_level) /
+                          Math.max(1e-6, visibleData.topP - visibleData.botP)) *
+                          plotH;
+                      return (
+                        <>
+                          <line
+                            x1={PAD_L}
+                            x2={W - PAD_R}
+                            y1={y}
+                            y2={y}
+                            stroke="#f43f5e"
+                            strokeOpacity="0.45"
+                            strokeDasharray="5 4"
+                          />
+                          <text x={PAD_L + 4} y={Math.min(H - PAD_B - 4, y + 11)} fill="#fb7185" fontSize="9" fontFamily="monospace">
+                            SSL Liquidity {formatPrice(chart.ssl_level, chart.ticker, chart.currency_symbol)}
+                          </text>
+                        </>
+                      );
+                    })()}
+                  </g>
+                )}
+
+                {/* Order Block Zone Rectangles */}
+                {visibleData.zones.map((z) => {
+                  const startIdx = visibleData.dateSet.get(z.start_date) ?? 0;
+                  const step = plotW / Math.max(1, visibleData.candles.length);
+                  const x1 = PAD_L + startIdx * step;
+                  const x2 = W - PAD_R;
+                  const span = Math.max(1e-6, visibleData.topP - visibleData.botP);
+                  const yTop = PAD_T + ((visibleData.topP - z.zone_high) / span) * plotH;
+                  const yBot = PAD_T + ((visibleData.topP - z.zone_low) / span) * plotH;
+                  const boxH = Math.max(6, yBot - yTop);
+                  const isBull = z.type === 'BULLISH_OB';
+                  return (
+                    <g key={z.id}>
+                      <rect
+                        x={x1}
+                        y={yTop}
+                        width={Math.max(12, x2 - x1)}
+                        height={boxH}
+                        fill={isBull ? '#10b981' : '#f43f5e'}
+                        fillOpacity={z.mitigated ? 0.08 : 0.19}
+                        stroke={isBull ? '#10b981' : '#f43f5e'}
+                        strokeOpacity={z.mitigated ? 0.3 : 0.7}
+                        strokeWidth={1}
+                        strokeDasharray={z.mitigated ? '3 3' : undefined}
+                      />
+                      <text
+                        x={x1 + 5}
+                        y={yTop + 10}
+                        fill={isBull ? '#6ee7b7' : '#fda4af'}
+                        fontSize="9"
+                        fontFamily="monospace"
+                      >
+                        {isBull ? 'DEMAND OB' : 'SUPPLY OB'} ({z.displacement_atr}x ATR){z.mitigated ? ' [MIT]' : ''}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {/* EMA-20 Curve */}
+                <polyline
+                  fill="none"
+                  stroke="#f59e0b"
+                  strokeWidth="1.4"
+                  strokeOpacity="0.85"
+                  points={visibleData.candles
+                    .map((c, idx) => {
+                      const step = plotW / Math.max(1, visibleData.candles.length);
+                      const cx = PAD_L + idx * step + step * 0.5;
+                      const cy =
+                        PAD_T +
+                        ((visibleData.topP - c.ema20) /
+                          Math.max(1e-6, visibleData.topP - visibleData.botP)) *
+                          plotH;
+                      return `${cx},${cy}`;
+                    })
+                    .join(' ')}
+                />
+
+                {/* Candlesticks & Volume Bars */}
+                {visibleData.candles.map((c, idx) => {
+                  const step = plotW / Math.max(1, visibleData.candles.length);
+                  const cx = PAD_L + idx * step + step * 0.5;
+                  const bodyW = Math.max(3, Math.min(9, step * 0.65));
+                  const span = Math.max(1e-6, visibleData.topP - visibleData.botP);
+                  const yH = PAD_T + ((visibleData.topP - c.high) / span) * plotH;
+                  const yL = PAD_T + ((visibleData.topP - c.low) / span) * plotH;
+                  const yO = PAD_T + ((visibleData.topP - c.open) / span) * plotH;
+                  const yC = PAD_T + ((visibleData.topP - c.close) / span) * plotH;
+                  const isUp = c.close >= c.open;
+                  const col = isUp ? '#10b981' : '#f43f5e';
+                  const volH = (c.volume / visibleData.maxVol) * 34;
+
+                  return (
+                    <g
+                      key={c.date}
+                      onMouseEnter={() => setHoverIdx(idx)}
+                      className="cursor-crosshair"
+                    >
+                      <line x1={cx} x2={cx} y1={yH} y2={yL} stroke={col} strokeWidth="1.2" />
+                      <rect
+                        x={cx - bodyW / 2}
+                        y={Math.min(yO, yC)}
+                        width={bodyW}
+                        height={Math.max(1.5, Math.abs(yC - yO))}
+                        fill={col}
+                        rx="0.5"
+                      />
+                      <rect
+                        x={cx - bodyW / 2}
+                        y={H - 18 - volH}
+                        width={bodyW}
+                        height={volH}
+                        fill={col}
+                        fillOpacity="0.32"
+                      />
+                      {hoverIdx === idx && (
+                        <line
+                          x1={cx}
+                          x2={cx}
+                          y1={PAD_T}
+                          y2={H - 18}
+                          stroke="#94a3b8"
+                          strokeDasharray="2 2"
+                          strokeOpacity="0.5"
+                        />
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+            )}
+          </div>
+
+          {/* Right Setup & ML Telemetry Sidebar */}
+          <div className="p-4 bg-[#0d1017] space-y-3 text-xs">
+            <h4 className="font-semibold uppercase tracking-wider text-[10px] text-stone-400">
+              Setup Geometry &amp; Risk Desk
+            </h4>
+
+            {chart?.active_bullish_ob && (
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 space-y-1.5">
+                <div className="flex items-center justify-between text-emerald-300 font-semibold">
+                  <span className="inline-flex items-center gap-1">
+                    <TrendingUp className="h-3.5 w-3.5" /> Bullish Demand OB
+                  </span>
+                  <span className="font-mono">{chart.active_bullish_ob.risk_reward}R</span>
+                </div>
+                <div className="font-mono text-[11px] text-stone-200">
+                  Zone: {formatPrice(chart.active_bullish_ob.zone_low, chart.ticker, chart.currency_symbol)} –{' '}
+                  {formatPrice(chart.active_bullish_ob.zone_high, chart.ticker, chart.currency_symbol)}
+                </div>
+                <div className="flex justify-between text-[10px] font-mono text-stone-400">
+                  <span>Invalidation: {formatPrice(chart.active_bullish_ob.invalidation_price, chart.ticker, chart.currency_symbol)}</span>
+                  <span>{chart.active_bullish_ob.displacement_atr}x ATR</span>
+                </div>
+              </div>
+            )}
+
+            {chart?.active_bearish_ob && (
+              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 space-y-1.5">
+                <div className="flex items-center justify-between text-rose-300 font-semibold">
+                  <span className="inline-flex items-center gap-1">
+                    <TrendingDown className="h-3.5 w-3.5" /> Bearish Supply OB
+                  </span>
+                  <span className="font-mono">{chart.active_bearish_ob.risk_reward}R</span>
+                </div>
+                <div className="font-mono text-[11px] text-stone-200">
+                  Zone: {formatPrice(chart.active_bearish_ob.zone_low, chart.ticker, chart.currency_symbol)} –{' '}
+                  {formatPrice(chart.active_bearish_ob.zone_high, chart.ticker, chart.currency_symbol)}
+                </div>
+                <div className="flex justify-between text-[10px] font-mono text-stone-400">
+                  <span>Invalidation: {formatPrice(chart.active_bearish_ob.invalidation_price, chart.ticker, chart.currency_symbol)}</span>
+                  <span>{chart.active_bearish_ob.displacement_atr}x ATR</span>
+                </div>
+              </div>
+            )}
+
+            {predMatch && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 space-y-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                  Aurelius AI Ensemble Overlay
+                </span>
+                <div className="flex items-center justify-between">
+                  <span className="text-stone-300">Calibrated Up Prob</span>
+                  <span className="font-mono font-bold text-white">
+                    {(predMatch.calibrated_probability * 100).toFixed(1)}%
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-stone-400">Signal</span>
+                  <span className="font-mono text-amber-200">{predMatch.signal_label}</span>
+                </div>
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-stone-400">HMM Regime</span>
+                  <span className="text-stone-200">{predMatch.regime.label}</span>
+                </div>
+              </div>
+            )}
+
+            {!chart?.active_bullish_ob && !chart?.active_bearish_ob && !loading && (
+              <div className="rounded-lg border border-[#232834] bg-[#131722] p-3 text-[11px] text-stone-400 flex items-start gap-2">
+                <ShieldAlert className="h-4 w-4 text-stone-500 shrink-0 mt-0.5" />
+                No high-displacement unmitigated Order Block detected inside the recent window.
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
