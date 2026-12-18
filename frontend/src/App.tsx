@@ -618,3 +618,150 @@ export function App() {
           </div>
         )}
 
+        {loading && (!prediction || prediction.ticker !== ticker) ? (
+          <div className="flex flex-col items-center justify-center py-24 text-slate-400">
+            <BarChart3 className="h-10 w-10 animate-pulse text-emerald-500 mb-3" />
+            <p className="text-sm font-medium">
+              Running Purged Walk-Forward Ensemble (XGBoost + HistGB + GRU) &amp; TreeSHAP for {ticker}...
+            </p>
+          </div>
+        ) : (
+          prediction && (
+            <>
+              {activeTab === 'overview' && (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1d222e] bg-[#0b0e14] px-4 py-2 text-xs">
+                    <span className="text-stone-400">
+                      Terminal Layout: <strong className="text-stone-200">{ticker}</strong>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {(
+                        [
+                          ['all', 'Full Terminal (OrderBlock + Journal + AI ML)'],
+                          ['boards_journal', 'OrderBlock + Journal Focus'],
+                          ['ml_quant', 'AI Forecast & Audit Focus'],
+                        ] as const
+                      ).map(([mode, lbl]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => setOverviewSection(mode)}
+                          className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                            overviewSection === mode
+                              ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200'
+                              : 'border-[#222632] bg-[#11141c] text-stone-400 hover:text-stone-200'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {overviewSection !== 'ml_quant' && (
+                    <OrderBlockTerminal
+                      activeTicker={ticker}
+                      prediction={prediction}
+                      onSelectTicker={(sym) => {
+                        setInputTicker(sym);
+                        setTicker(sym);
+                      }}
+                      onOpenDeepAnalysis={(sym) => {
+                        setInputTicker(sym);
+                        setTicker(sym);
+                        setOverviewSection('ml_quant');
+                      }}
+                    />
+                  )}
+
+                  {overviewSection !== 'ml_quant' && (
+                    <OrderBlockJournal activeTicker={ticker} auditItems={auditItems} />
+                  )}
+
+                  {overviewSection !== 'boards_journal' && (
+                    <>
+                      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+                        <div className="lg:col-span-2">
+                          <PredictionGauge prediction={prediction} />
+                        </div>
+                        <div>
+                          <RegimeBanner regime={prediction.regime} />
+                        </div>
+                      </div>
+
+                      <TomorrowFactsCard prediction={prediction} />
+
+                      <PositionSizerCard prediction={prediction} />
+
+                      <ShapWaterfall drivers={prediction.top_drivers} baseValue={prediction.base_value} />
+
+                      {telemetry && <CalibrationAndDrift telemetry={telemetry} />}
+
+                      {backtest && <BacktestChart backtest={backtest} />}
+
+                      <AuditTrailTable
+                        items={auditItems}
+                        onSettle={handleSettle}
+                        settling={settling}
+                      />
+                    </>
+                  )}
+                </>
+              )}
+
+              {activeTab === 'universal' && <UniversalPredictorPanel defaultTicker={ticker} />}
+
+              {activeTab === 'twin' && <DigitalTwinPanel />}
+
+              {activeTab === 'backtesting' && <BacktestingLabPanel defaultTicker={ticker} />}
+
+              {activeTab === 'v3' && <V3ResearchTerminal data={v3Terminal} />}
+
+              {activeTab === 'screener' && (
+                <MarketScreenerPanel
+                  screener={screener}
+                  loading={screenerLoading}
+                  onRefresh={() => loadScreener(true)}
+                  onSelectTicker={(sym) => {
+                    setInputTicker(sym);
+                    setTicker(sym);
+                    setActiveTab('overview');
+                  }}
+                />
+              )}
+
+              {activeTab === 'deep' && deepIntel && <DeepIntelligencePanel data={deepIntel} />}
+
+              {activeTab === 'llama' && <MarketGraphAndLlama ticker={ticker} market={market} />}
+
+              {activeTab === 'mlops' && (
+                <MLOpsStudio
+                  ticker={ticker}
+                  registry={registry}
+                  drift={drift}
+                  onRefresh={() => loadAll(ticker)}
+                  onSelectTicker={(sym) => {
+                    setInputTicker(sym);
+                    setTicker(sym);
+                    setActiveTab('overview');
+                  }}
+                />
+              )}
+
+              {activeTab === 'observatory' && <DataObservatoryPanel />}
+
+              <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[#262933] pt-4 pb-6 text-[11px] font-mono text-stone-500">
+                <span>CHAMPION: <strong className="text-stone-300">{prediction.model_version}</strong></span>
+                <span>DATASET SHA: <strong className="text-stone-300">{prediction.dataset_hash}</strong></span>
+                <span>AUDIT REF: <strong className="text-stone-300">{prediction.prediction_id}</strong></span>
+              </footer>
+            </>
+          )
+        )}
+      </main>
+      </div>
+    </div>
+  );
+}
+
+export default App;
