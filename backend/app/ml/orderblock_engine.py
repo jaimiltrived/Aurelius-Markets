@@ -278,3 +278,131 @@ def _score_single_equity(item: Dict[str, str]) -> Optional[Dict[str, Any]]:
             "sparkline": spark,
             "vol_bars": vol_bars,
             "as_of_date": pd.Timestamp(df.index[-1]).strftime("%Y-%m-%d"),
+        }
+    except Exception as exc:
+        logger.debug("OrderBlock scanner skipped %s: %s", sym, exc)
+        return None
+
+
+def build_orderblock_terminal_board(
+    exchange_filter: str = "ALL",
+    sector_filter: Optional[str] = None,
+    force_refresh: bool = False,
+) -> Dict[str, Any]:
+    """
+    Build the OrderBlock-style terminal payload:
+    - Top Market Picture scatter & bullish/bearish breadth ratio
+    - Sector Flow leading/lagging breakdown
+    - Ranked Bullish & Bearish Momentum + Order Block boards with rank deltas
+    """
+    ex_key = (exchange_filter or "ALL").upper().strip()
+    sec_key = (sector_filter or "").strip()
+    cache_key = f"{ex_key}:{sec_key}"
+
+    with _OB_LOCK:
+        cached = _OB_BOARD_CACHE.get(cache_key)
+        if not force_refresh and cached is not None and (time.monotonic() - float(cached["ts"])) < _OB_CACHE_TTL_SECONDS:
+            return cached["data"]
+
+    equities = [item for item in SCREENER_UNIVERSE if item.get("category") != "Index"]
+    if ex_key == "INDIA":
+        equities = [item for item in equities if item["ticker"].endswith((".NS", ".BO"))]
+    elif ex_key == "US":
+        equities = [item for item in equities if not item["ticker"].endswith((".NS", ".BO"))]
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        scored_raw = list(pool.map(_score_single_equity, equities))
+    rows = [r for r in scored_raw if r is not None]
+
+    # Attach non-blocking cached global ML probability where already present in RAM/disk
+    try:
+        from app.ml.global_equity_engine import get_cached_or_disk_global_equity_signal, _GLOBAL_HORIZON_BUNDLES
+        if _GLOBAL_HORIZON_BUNDLES:
+            for r in rows:
+                try:
+                    sig = get_cached_or_disk_global_equity_signal(r["ticker"], horizons=["1D"])
+                    if sig and sig.get("horizons"):
+                        h1 = sig["horizons"][0]
+                        if h1.get("supported"):
+                            r["ml_up_prob_pct"] = round(float(h1["calibrated_exceed_hurdle_prob"]) * 100.0, 1)
+                            r["ml_signal"] = h1.get("direction_signal")
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    # Compute previous-session ranks to emit authentic climb/drop rank deltas
+    bull_prev = sorted([r for r in rows], key=lambda x: x["prev_strength_score"], reverse=True)
+    bull_prev_rank = {r["ticker"]: idx + 1 for idx, r in enumerate(bull_prev)}
+    bear_prev = sorted([r for r in rows], key=lambda x: x["prev_strength_score"])
+    bear_prev_rank = {r["ticker"]: idx + 1 for idx, r in enumerate(bear_prev)}
+
+    # Sector flow across the unfiltered exchange universe
+    sec_map: Dict[str, List[Dict[str, Any]]] = {}
+    for r in rows:
+        sec_map.setdefault(r["sector"], []).append(r)
+
+    sector_flow: List[Dict[str, Any]] = []
+    for sec_name, grp in sec_map.items():
+        avg_chg = float(np.mean([g["change_1d_pct"] for g in grp]))
+        bull_cnt = sum(1 for g in grp if g["change_1d_pct"] > 0)
+        net_str = float(np.mean([g["strength_score"] for g in grp]))
+        lead = max(grp, key=lambda g: abs(g["change_1d_pct"]))
+        sector_flow.append(
+            {
+                "sector": sec_name,
+                "stock_count": len(grp),
+                "avg_change_pct": round(avg_chg, 2),
+                "bullish_pct": round((bull_cnt / max(1, len(grp))) * 100.0, 1),
+                "net_strength": round(net_str, 2),
+                "top_ticker": lead["ticker"],
+                "top_change_pct": lead["change_1d_pct"],
+            }
+        )
+    sector_flow.sort(key=lambda s: s["avg_change_pct"], reverse=True)
+
+    filtered_rows = [r for r in rows if not sec_key or r["sector"].lower() == sec_key.lower()]
+
+    bull_candidates = sorted(
+        [r for r in filtered_rows if r["strength_score"] >= 0 or r["change_1d_pct"] > 0],
+        key=lambda x: x["strength_score"],
+        reverse=True,
+    )
+    bear_candidates = sorted(
+        [r for r in filtered_rows if r["strength_score"] < 0 or r["change_1d_pct"] < 0],
+        key=lambda x: x["strength_score"],
+    )
+
+    bullish_board: List[Dict[str, Any]] = []
+    for idx, r in enumerate(bull_candidates, start=1):
+        item = dict(r)
+        item["rank"] = idx
+        item["rank_delta"] = bull_prev_rank.get(r["ticker"], idx) - idx
+        bullish_board.append(item)
+
+    bearish_board: List[Dict[str, Any]] = []
+    for idx, r in enumerate(bear_candidates, start=1):
+        item = dict(r)
+        item["rank"] = idx
+        item["rank_delta"] = bear_prev_rank.get(r["ticker"], idx) - idx
+        bearish_board.append(item)
+
+    bullish_count = sum(1 for r in filtered_rows if r["change_1d_pct"] >= 0)
+    bearish_count = sum(1 for r in filtered_rows if r["change_1d_pct"] < 0)
+    total_cnt = max(1, len(filtered_rows))
+
+    payload = {
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "exchange_filter": ex_key,
+        "sector_filter": sec_key or None,
+        "total_scanned": len(filtered_rows),
+        "market_picture": {
+            "bullish_count": bullish_count,
+            "bearish_count": bearish_count,
+            "bullish_breadth_pct": round((bullish_count / total_cnt) * 100.0, 1),
+            "bearish_breadth_pct": round((bearish_count / total_cnt) * 100.0, 1),
+            "points": sorted(filtered_rows, key=lambda x: x["change_1d_pct"], reverse=True),
+        },
+        "sector_flow": sector_flow,
+        "bullish_board": bullish_board,
+        "bearish_board": bearish_board,
