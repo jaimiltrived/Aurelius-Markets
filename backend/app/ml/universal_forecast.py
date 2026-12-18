@@ -1,7 +1,12 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import logging
+import threading
+import time
 from typing import Any, Dict, List, Tuple
+
+_UNIV_CACHE_LOCK = threading.Lock()
+_UNIVERSAL_FORECAST_CACHE: Dict[Tuple[str, str, Tuple[str, ...]], Dict[str, Any]] = {}
 
 import numpy as np
 import pandas as pd
@@ -485,14 +490,20 @@ def generate_universal_multi_horizon_forecast(
     volatility + purged independent horizon ML ensembles, and discloses coverage/abstention honestly.
     """
     spec, df, dataset_hash, snap = load_adapted_asset_history(raw_query, period="5y")
-    cross_asset = fetch_cross_asset_context(period="5y")
-    feats = build_universal_features(df, spec, cross_asset=cross_asset)
-    cutoff_utc = adapter_cutoff_utc(df.index[-1], spec)
-
     req_horizons = [h.upper().strip() for h in (horizons or ["1D", "5D", "1M", "3M", "6M", "1Y"])]
     valid_horizons = [h for h in req_horizons if h in ASSET_CLASS_HORIZONS]
     if not valid_horizons:
         valid_horizons = ["1D", "5D", "1M"]
+
+    u_key = (spec.canonical_symbol, dataset_hash, tuple(valid_horizons))
+    with _UNIV_CACHE_LOCK:
+        cached = _UNIVERSAL_FORECAST_CACHE.get(u_key)
+        if cached is not None and (time.monotonic() - float(cached["ts"])) < 180.0:
+            return cached["data"]
+
+    cross_asset = fetch_cross_asset_context(period="5y")
+    feats = build_universal_features(df, spec, cross_asset=cross_asset)
+    cutoff_utc = adapter_cutoff_utc(df.index[-1], spec)
 
     # Causal regime detection on the asset's valid feature slice
     regime_info = {"label": "Sideways / Mean-Reverting", "confidence": 0.5, "transition_warning": True}
@@ -522,7 +533,7 @@ def generate_universal_multi_horizon_forecast(
     avail_start = pd.Timestamp(df.index[0]).strftime("%Y-%m-%d") if not df.empty else "N/A"
     avail_end = pd.Timestamp(df.index[-1]).strftime("%Y-%m-%d") if not df.empty else "N/A"
 
-    return {
+    res_out = {
         "instrument": {
             "instrument_id": spec.instrument_id,
             "symbol": spec.canonical_symbol,
@@ -554,3 +565,6 @@ def generate_universal_multi_horizon_forecast(
             "no guarantees of future returns are implied, and unsupported or synthetic-fallback series abstain automatically."
         ),
     }
+    with _UNIV_CACHE_LOCK:
+        _UNIVERSAL_FORECAST_CACHE[u_key] = {"ts": time.monotonic(), "data": res_out}
+    return res_out
