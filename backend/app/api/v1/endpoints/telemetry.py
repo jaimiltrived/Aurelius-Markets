@@ -12,6 +12,7 @@ from app.ml.market_intelligence import (
     fetch_news_and_current_affairs,
 )
 from app.ml.models import generate_live_prediction, train_walk_forward_bundle
+from app.ml.orderblock_engine import build_orderblock_terminal_board, get_orderblock_chart_detail
 from app.ml.screener import build_market_screener
 from app.ml.symbol_search import normalize_ticker_input, resolve_ticker_query, search_market_symbols
 from app.models.schemas import (
@@ -277,3 +278,24 @@ def compare_assets(ticker_a: str, ticker_b: str = "^NSEI", days: int = 180):
         "vol_b_pct": round(vol_b_pct, 2),
         "series": series,
     }
+
+
+@router.get("/orderblock/terminal")
+def get_orderblock_terminal(
+    exchange: str = "ALL",
+    sector: str | None = None,
+    refresh: bool = False,
+):
+    """OrderBlock terminal payload: Market Picture breadth scatter, Sector Flow, and Bullish/Bearish OB boards."""
+    return build_orderblock_terminal_board(
+        exchange_filter=exchange,
+        sector_filter=sector,
+        force_refresh=refresh,
+    )
+
+
+@router.get("/orderblock/chart/{ticker}")
+def get_orderblock_chart(ticker: str, days: int = 90):
+    """Candlesticks, 20-EMA, institutional SMC Order Block boxes, invalidation & liquidity levels."""
+    clean_ticker = normalize_ticker_input(ticker)
+    return get_orderblock_chart_detail(clean_ticker, days=days)
