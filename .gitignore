@@ -33,6 +33,7 @@ artifacts/
 
 # Logs & OS Artifacts
 *.log
+*.mp4
 .DS_Store
 Thumbs.db
 .vscode/
