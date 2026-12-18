@@ -678,3 +678,153 @@ export const OrderBlockTerminal: React.FC<Props> = ({
             x1,
             y1,
             x2,
+            y2,
+          });
+        }
+
+        nextPaths.push({
+          id: `gb-${isBull ? 'bu' : 'be'}-${row.ticker}`,
+          d: `M ${gate.left.toFixed(1)},${gateY.toFixed(1)} L ${gate.right.toFixed(1)},${gateY.toFixed(1)}`,
+          ticker: row.ticker,
+          sector: row.sector,
+          isBull,
+          stage: 'gate-bridge',
+          x1: gate.left,
+          y1: gateY,
+          x2: gate.right,
+          y2: gateY,
+        });
+
+        const tileEl = tileRefs.current[row.ticker];
+        const tileRect = rel(tileEl);
+        if (tileRect) {
+          const x1 = gate.right;
+          const y1 = gateY;
+          const x2 = tileRect.left;
+          const y2 = tileRect.cy;
+          const dx = Math.max(22, (x2 - x1) * 0.52);
+          nextPaths.push({
+            id: `g2t-${isBull ? 'bu' : 'be'}-${row.ticker}`,
+            d: `M ${x1.toFixed(1)},${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)},${y1.toFixed(1)} ${(x2 - dx).toFixed(1)},${y2.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`,
+            ticker: row.ticker,
+            sector: row.sector,
+            isBull,
+            stage: 'gate-to-tile',
+            x1,
+            y1,
+            x2,
+            y2,
+          });
+        }
+
+        const featEl = featuredRefs.current[row.ticker];
+        const featRect = rel(featEl);
+        if (tileRect && featRect) {
+          const x1 = tileRect.right;
+          const y1 = tileRect.cy;
+          const x2 = featRect.left;
+          const y2 = featRect.cy;
+          const dx = Math.max(18, (x2 - x1) * 0.5);
+          nextPaths.push({
+            id: `t2f-${isBull ? 'bu' : 'be'}-${row.ticker}`,
+            d: `M ${x1.toFixed(1)},${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)},${y1.toFixed(1)} ${(x2 - dx).toFixed(1)},${y2.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`,
+            ticker: row.ticker,
+            sector: row.sector,
+            isBull,
+            stage: 'tile-to-featured',
+            x1,
+            y1,
+            x2,
+            y2,
+          });
+        }
+      });
+    };
+
+    buildFlowForList(bullRows, true);
+    buildFlowForList(bearRows, false);
+
+    setCanvasSize({ w: rootRect.width, h: rootRect.height });
+    setRasterLines(rasters);
+    setAmbientStrands(mesh);
+    setFlowPaths(nextPaths);
+  }, [bullRows, bearRows]);
+
+  useLayoutEffect(() => {
+    recomputeFlowGeometry();
+    const raf = window.requestAnimationFrame(recomputeFlowGeometry);
+    const ro = new ResizeObserver(() => recomputeFlowGeometry());
+    if (canvasRef.current) ro.observe(canvasRef.current);
+    window.addEventListener('resize', recomputeFlowGeometry);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro.disconnect();
+      window.removeEventListener('resize', recomputeFlowGeometry);
+    };
+  }, [recomputeFlowGeometry, sectors.length, loadingBoard]);
+
+  const isRowHighlighted = (row: OrderBlockBoardRow) => {
+    if (!hasActiveTrace) return true;
+    if (hoveredSector) return row.sector === hoveredSector;
+    if (tracedTicker) return row.ticker === tracedTicker;
+    return false;
+  };
+
+  const isPathHighlighted = (p: FlowPathSegment) => {
+    if (!hasActiveTrace) return false;
+    if (hoveredSector) return p.sector === hoveredSector;
+    if (tracedTicker) return p.ticker === tracedTicker;
+    return false;
+  };
+
+  const renderSectorButton = (sec: OrderBlockTerminalResponse['sector_flow'][number]) => {
+    const isUp = sec.avg_change_pct >= 0;
+    const active = sectorFilter === sec.sector;
+    const isTracedSec = tracedSector === sec.sector;
+    return (
+      <button
+        key={sec.sector}
+        ref={(el) => {
+          sectorRefs.current[sec.sector] = el;
+        }}
+        type="button"
+        onMouseEnter={() => setHoveredSector(sec.sector)}
+        onMouseLeave={() => setHoveredSector(null)}
+        onClick={() => setSectorFilter(active ? null : sec.sector)}
+        className={`w-full flex items-center justify-between gap-1 rounded-[2px] px-1.5 py-0.5 text-left text-[9px] font-mono transition-all relative ${
+          active
+            ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/60 z-30'
+            : isTracedSec
+            ? isUp
+              ? 'bg-emerald-500/25 text-white ring-1 ring-emerald-300 shadow-[0_0_12px_rgba(52,211,153,0.45)] z-30'
+              : 'bg-rose-500/25 text-white ring-1 ring-rose-300 shadow-[0_0_12px_rgba(251,113,133,0.45)] z-30'
+            : 'bg-black/55 hover:bg-white/[0.08] text-stone-300 border border-white/[0.06]'
+        } ${hasActiveTrace && !isTracedSec ? 'opacity-25' : 'opacity-100'}`}
+      >
+        <span className="truncate font-sans font-medium text-[9.5px]">{sec.sector}</span>
+        <span
+          className={`rounded-[2px] px-1 py-[1px] text-[8px] font-bold shrink-0 ${
+            isUp ? 'bg-emerald-500/25 text-emerald-300' : 'bg-rose-500/25 text-rose-300'
+          }`}
+        >
+          {isUp ? '+' : ''}
+          {sec.avg_change_pct.toFixed(1)}%
+        </span>
+      </button>
+    );
+  };
+
+  const renderCompactTile = (row: OrderBlockBoardRow, isBull: boolean) => {
+    const bars =
+      row.vol_bars && row.vol_bars.length > 0 ? row.vol_bars : [0.4, 0.7, 0.9, 0.55, 0.85, 0.6];
+    const highlighted = isRowHighlighted(row);
+    const isDirectMatch =
+      tracedTicker === row.ticker || (hoveredSector && row.sector === hoveredSector);
+
+    return (
+      <button
+        key={`cmp-${isBull ? 'bu' : 'be'}-${row.ticker}`}
+        ref={(el) => {
+          tileRefs.current[row.ticker] = el;
+        }}
+        type="button"
