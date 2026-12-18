@@ -112,6 +112,7 @@ class PredictionResponse(BaseModel):
     top_drivers: List[ShapDriver]
     base_value: float
     last_close: float
+    global_equity_context: Optional[dict[str, Any]] = None
 
 
 class AuditTrailItem(BaseModel):

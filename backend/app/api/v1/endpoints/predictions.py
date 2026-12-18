@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import OperatorContext, require_mlops_operator
+from app.ml.global_equity_engine import get_cached_or_disk_global_equity_signal
 from app.ml.models import generate_live_prediction
 from app.ml.symbol_search import normalize_ticker_input
 from app.models.db_models import ModelExperimentRun, ModelRegistryEntry, PredictionAudit
@@ -89,6 +90,28 @@ def get_live_prediction(
         pred_id = str(uuid.uuid4())
         pred_ts = datetime.now(timezone.utc)
 
+    global_ctx = None
+    if result.get("integrity_passed", True) and result.get("data_source") != "synthetic_fallback":
+        ge_res = get_cached_or_disk_global_equity_signal(clean_ticker, horizons=["1D", "5D", "1M"], db=db)
+        if ge_res is not None:
+            global_ctx = {
+                "architecture": ge_res.get("architecture"),
+                "exchange_bucket": ge_res.get("instrument", {}).get("exchange_bucket"),
+                "active_production_snapshot": ge_res.get("active_production_snapshot"),
+                "horizons": [
+                    {
+                        "horizon_code": hz.get("horizon_code"),
+                        "direction_signal": hz.get("direction_signal"),
+                        "calibrated_exceed_hurdle_prob": hz.get("calibrated_exceed_hurdle_prob"),
+                        "expected_return_pct": hz.get("expected_return_pct"),
+                        "calibration_scope": hz.get("calibration_scope"),
+                        "abstention_status": hz.get("abstention_status"),
+                    }
+                    for hz in ge_res.get("horizons", [])
+                    if hz.get("supported")
+                ],
+            }
+
     return PredictionResponse(
         prediction_id=pred_id,
         ticker=clean_ticker,
@@ -120,6 +143,7 @@ def get_live_prediction(
         top_drivers=result["top_drivers"],
         base_value=result["base_value"],
         last_close=result["last_close"],
+        global_equity_context=global_ctx,
     )
 
 
