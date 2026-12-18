@@ -273,3 +273,176 @@ def analyze_graph_with_llama(
         logger.warning("Ollama inference failed, using quantitative fallback: %s", exc)
 
     return _build_fallback_memo(ticker, geometry, prediction, telemetry, user_question, deep_context=deep_context)
+
+
+def _build_global_equity_fallback_memo(
+    symbol: str,
+    forecast_payload: Dict[str, Any],
+    data_intel: Optional[Dict[str, Any]] = None,
+    user_question: Optional[str] = None,
+) -> Dict[str, Any]:
+    inst = forecast_payload.get("instrument", {})
+    prov = forecast_payload.get("provenance", {})
+    ccy = inst.get("currency_symbol", "$")
+    ex_b = inst.get("exchange_bucket", "GLOBAL")
+    regime = forecast_payload.get("regime", {})
+    risk = forecast_payload.get("risk_analysis") or {}
+    snap = forecast_payload.get("active_production_snapshot") or {}
+
+    h_lines: List[str] = []
+    for hz in forecast_payload.get("horizons", []):
+        if not hz.get("supported"):
+            continue
+        h_lines.append(
+            f"- **{hz['horizon_code']} ({hz['horizon_sessions']}s → {str(hz['target_date_utc'])[:10]})**: "
+            f"`{hz['direction_signal']}` | P(Up Hurdle) `{float(hz['calibrated_exceed_hurdle_prob'])*100:.1f}%` "
+            f"| Median `{ccy}{hz['median_forecast_price']:.2f}` ({hz['expected_return_pct']:+.2f}%) "
+            f"| 80% Band `{ccy}{hz['lower_interval_price']:.2f}–{ccy}{hz['upper_interval_price']:.2f}` "
+            f"| GARCH Vol `{hz['expected_vol_pct']:.2f}%` | Cal: `{hz.get('calibration_scope')}` | Gate: `{hz['abstention_status']}`"
+        )
+
+    pit_lines: List[str] = []
+    if data_intel:
+        fund = data_intel.get("fundamentals", {})
+        news = data_intel.get("news_events", {})
+        pit_lines.append(
+            f"- **Data Quality Score**: `{data_intel.get('data_quality_score')}/100` | "
+            f"PIT Fundamentals (`{fund.get('provenance_status')}`): `{fund.get('records_visible', 0)}` visible | "
+            f"PIT News (`{news.get('provenance_status')}`): `{news.get('events_count', 0)}` events"
+        )
+        if fund.get("latest_record"):
+            lr = fund["latest_record"]
+            pit_lines.append(
+                f"- **Latest PIT Filing ({lr.get('fiscal_period_end')}, seq #{lr.get('restatement_seq')})**: "
+                f"EPS `{lr.get('eps')}`, Surprise `{lr.get('earnings_surprise_pct')}%`, Published `{lr.get('publication_timestamp_utc')}`."
+            )
+
+    sections = [
+        f"### 1. Shared Global Equity Production Context ({symbol} · {ex_b})",
+        f"- **Active Snapshot**: `{snap.get('model_version', 'in-memory-bundle')}` (Universe `{str(snap.get('universe_hash', 'live'))[:8]}`), Data Source `{prov.get('data_source')}`, History `{prov.get('history_bars')}` bars, Cutoff `{str(prov.get('data_cutoff_utc', ''))[:16]} UTC`.",
+        f"- **Regime & Tail Risk**: HMM `{regime.get('label', 'N/A')}` (`{float(regime.get('confidence', 0.5))*100:.0f}%` confidence) | Daily 95% VaR `-{risk.get('daily_var_95_pct', 'N/A')}%` | CVaR `-{risk.get('daily_cvar_95_pct', 'N/A')}%` | Max DD `{risk.get('historical_max_drawdown_pct', 'N/A')}%`.",
+        "",
+        "### 2. Multi-Horizon Forecasts & Conformal Uncertainty",
+        *(h_lines or ["- No forecastable horizons available under current data quality gates."]),
+        "",
+        "### 3. Point-in-Time Fundamentals, News & Limitations",
+        *(pit_lines or ["- Point-in-time ledger status not attached."]),
+    ]
+    if user_question:
+        sections.extend(
+            [
+                "",
+                f"### 4. Local LLM Query Notes (*\"{user_question}\"*)",
+                "- Offline deterministic synthesis used (connect local Ollama daemon with `ollama serve` & `ollama pull llama3.2` for live generative reasoning over these evidence numbers).",
+            ]
+        )
+
+    return {
+        "symbol": symbol,
+        "mode": "GLOBAL_EQUITY_FALLBACK_MEMO",
+        "model_used": "deterministic-global-quant-analyst",
+        "ollama_connected": False,
+        "all_numeric_claims_grounded": True,
+        "unverified_claims_blocked": [],
+        "analysis_markdown": "\n".join(sections),
+        "active_production_snapshot": snap or None,
+    }
+
+
+def analyze_global_equity_with_local_llm(
+    symbol: str,
+    forecast_payload: Dict[str, Any],
+    data_intel: Optional[Dict[str, Any]] = None,
+    benchmarks: Optional[Dict[str, Any]] = None,
+    user_question: Optional[str] = None,
+    model_name: Optional[str] = None,
+    ollama_url: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Link the Shared Global Multi-Stock Equity Engine + PIT Data Intelligence directly with local Ollama LLM,
+    gating any generated commentary through numeric claim verification so zero numbers can be fabricated.
+    """
+    from app.ml.ai_analyst import collect_grounded_numbers, verify_numeric_claims
+
+    base_url = (ollama_url or settings.OLLAMA_BASE_URL).rstrip("/")
+    status = check_llama_status(base_url)
+    if not status["connected"]:
+        return _build_global_equity_fallback_memo(symbol, forecast_payload, data_intel=data_intel, user_question=user_question)
+
+    chosen_model = model_name or status.get("recommended_model") or settings.LLAMA_DEFAULT_MODEL
+    compact_evidence = {
+        "symbol": symbol,
+        "instrument": forecast_payload.get("instrument"),
+        "provenance": forecast_payload.get("provenance"),
+        "regime": forecast_payload.get("regime"),
+        "risk_analysis": forecast_payload.get("risk_analysis"),
+        "horizons": forecast_payload.get("horizons"),
+        "active_production_snapshot": forecast_payload.get("active_production_snapshot"),
+        "pit_intelligence": {
+            "data_quality_score": data_intel.get("data_quality_score"),
+            "fundamentals_status": data_intel.get("fundamentals", {}).get("provenance_status"),
+            "fundamentals_latest": data_intel.get("fundamentals", {}).get("latest_record"),
+            "news_status": data_intel.get("news_events", {}).get("provenance_status"),
+            "news_features": data_intel.get("news_events", {}).get("features"),
+        } if data_intel else None,
+        "overall_holdout_oos": benchmarks.get("overall_oos") if benchmarks else None,
+    }
+    grounded_nums = collect_grounded_numbers(compact_evidence)
+
+    sys_prompt = (
+        "You are Aurelius Global Equity Local AI Strategist. Explain the multi-horizon shared equity "
+        "predictions, exchange holdout benchmarks, calibration scope, conformal price intervals, GARCH volatility, "
+        "and point-in-time fundamentals/news strictly using ONLY the supplied verified JSON numbers. "
+        "Never extrapolate 80% accuracy claims where holdout accuracy is lower, and clearly mark unavailable offline PIT data."
+    )
+    user_prompt = (
+        f"Equity: {symbol}\n"
+        f"Question: {user_question or 'Provide a complete multi-horizon forecast, calibration, risk, and PIT evidence briefing.'}\n\n"
+        f"Verified Backend Evidence JSON:\n{compact_evidence}"
+    )
+
+    try:
+        with httpx.Client(timeout=45.0) as client:
+            resp = client.post(
+                f"{base_url}/api/chat",
+                json={
+                    "model": chosen_model,
+                    "messages": [
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "stream": False,
+                    "options": {"temperature": 0.15},
+                },
+            )
+            if resp.status_code == 200:
+                content = (resp.json().get("message", {}).get("content", "") or "").strip()
+                if content:
+                    ok_nums, bad_tokens = verify_numeric_claims(content, grounded_nums)
+                    if ok_nums:
+                        return {
+                            "symbol": symbol,
+                            "mode": "LOCAL_LLAMA_GLOBAL_EQUITY_STUDY",
+                            "model_used": chosen_model,
+                            "ollama_connected": True,
+                            "all_numeric_claims_grounded": True,
+                            "unverified_claims_blocked": [],
+                            "analysis_markdown": content,
+                            "active_production_snapshot": forecast_payload.get("active_production_snapshot"),
+                        }
+                    fb = _build_global_equity_fallback_memo(symbol, forecast_payload, data_intel=data_intel, user_question=user_question)
+                    fb["ollama_connected"] = True
+                    fb["model_used"] = chosen_model
+                    fb["mode"] = "LOCAL_LLAMA_BLOCKED_UNVERIFIED_NUMBERS"
+                    fb["all_numeric_claims_grounded"] = False
+                    fb["unverified_claims_blocked"] = bad_tokens
+                    fb["analysis_markdown"] = (
+                        f"> ⚠️ Local LLM response from `{chosen_model}` was blocked by the strict numeric verifier "
+                        f"(ungrounded numbers: `{', '.join(bad_tokens[:6])}`). Verified deterministic quantitative briefing shown below.\n\n"
+                        + fb["analysis_markdown"]
+                    )
+                    return fb
+    except Exception as exc:
+        logger.warning("Local Ollama Global Equity request failed, falling back cleanly: %s", exc)
+
+    return _build_global_equity_fallback_memo(symbol, forecast_payload, data_intel=data_intel, user_question=user_question)
