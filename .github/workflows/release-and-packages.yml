@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (e.g. v3.1.0)"
+        description: "Release tag to publish (e.g. v3.3.0)"
         required: true
-        default: "v3.1.0"
+        default: "v3.3.0"
 
 permissions:
   contents: write
@@ -58,10 +58,10 @@ jobs:
           Institutional Quantitative Intelligence, Multi-Asset Forecasting (`global-shared-v2.2`), Financial Digital Twin, Local LLM Analyst & Autonomous MLOps Platform covering **Indian NSE/BSE (`₹`)** and **Global/US (`$`)** markets.
 
           ### Highlights in ${TAG_NAME}
-          - **Autonomous Self-Training & Gated Governance Daemon (`autonomous_trainer.py`)**: Background loop (`12s` warmup, configurable cadence) that auto-settles matured audit/universal predictions, self-heals drifted core watchlist Champions, trains shared Global Equity pools, gates promotions chronologically (`AUTONOMOUS_PROMOTE`), and exposes live UI/REST controls.
-          - **Accuracy & Calibration Upgrade (`global-shared-v2.2`)**: Adds 4 causal alpha features (`bench_ret_5d`, `bench_ret_21d`, rolling 21D CAPM `beta_21d`, `idio_rev_5d_z`), causal recency-decay sample weighting, overlap-scaled tree regularization across `1D`/`5D`/`1M`/`3M`, and validation-selected inverse-Brier stacking.
-          - **Production Disk Snapshots & Local Ollama LLM Bridge**: Serializes Global Equity bundles to `production_pointer.json`, hydrates models into memory at FastAPI startup, links Global Equity signals into `/api/v1/predictions/{ticker}` and Evidence AI Analyst (`[E7]`), and pairs `llama3.2-vision` with strict numeric hallucination blocking.
-          - **Speed, Parallelism & Auto-Settled Audit Trail**: TTL + RAM caches (`data_pipeline.py`, `models.py`, `universal_forecast.py`, `screener.py`), `ThreadPoolExecutor` parallel panel ingestion & `/models/overview`, automatic `T+1` settlement, and UTC-safe cutoff rendering in `AuditTrailTable.tsx`.
+          - **OrderBlock Neural Radar Terminal (`OrderBlockTerminal.tsx`)**: Classic 3-stage obsidian radar UI featuring a top impulse seismograph, corner-floating Sector Flow clusters, a 56-row stippled scanline neural dome with electric-blue spectral bands and sparkline-driven ridge contours, full-height silver-white vertical spine with crescent lens ladder, stepped 4-column horizontal-profile Build-Up matrix, and `BULL`/`BEAR` output cards with live `S1 → Spot → R2` range bars.
+          - **End-to-End Synapse Path Tracing & Unlocked Node Inspector (`OrderBlockNodeInspector.tsx`, `OrderBlockChartModal.tsx`)**: Every scanned node is visible, unblurred, and interactive—hovering traces the continuous neon flow path (`Sector → Spine → Neuron → Output Card`) with traveling photon pulses, while clicking opens an unlocked telemetry & S3–R2 candlestick inspector (`EMA-20`, `VWAP`, `OB Zone`, `R:R`, `←`/`→` keyboard stepping) plus a full SMC Order Block chart modal and Trade Journal (`OrderBlockJournal.tsx`).
+          - **SMC OrderBlock Scanner Engine (`orderblock_engine.py`, `/api/v1/analytics/orderblock/*`)**: Detects unmitigated/mitigated Bullish & Bearish Order Blocks with ATR displacement, invalidation levels, BSL/SSL liquidity pools, pivot `S1–S3`/`R1–R3`, 20D VWAP/EMA-20, conviction scoring, and previous-session rank deltas across Indian (`₹`) and US (`$`) equities.
+          - **Autonomous Self-Training & Shared Global Equity (`global-shared-v2.2`)**: Background `AutonomousCoordinator`, causal alpha features, production disk snapshots, Local Ollama `llama3.2-vision` analyst, and auto-settled T+1 audit ledger.
           EOF
 
           if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
