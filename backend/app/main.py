@@ -10,7 +10,24 @@ from app.core.database import init_db
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
-    yield
+    try:
+        from app.ml.global_equity_engine import load_production_global_equity_bundles
+        load_production_global_equity_bundles()
+    except Exception:
+        pass
+    try:
+        from app.ml.autonomous_trainer import autonomous_coordinator
+        autonomous_coordinator.start()
+    except Exception:
+        pass
+    try:
+        yield
+    finally:
+        try:
+            from app.ml.autonomous_trainer import autonomous_coordinator
+            autonomous_coordinator.stop()
+        except Exception:
+            pass
 
 
 app = FastAPI(
