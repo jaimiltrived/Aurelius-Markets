@@ -1,6 +1,11 @@
 import logging
+import threading
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List
+
+_SCREENER_LOCK = threading.Lock()
+_SCREENER_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
 
 import numpy as np
 import pandas as pd
@@ -61,7 +66,19 @@ def build_market_screener(force_refresh: bool = False) -> Dict[str, Any]:
     """
     Scan the multi-market universe (US Stocks, Indian Stocks, Global Indices)
     and rank Top Trending, Top Gainers, Top Losers, and Unusual Volume Leaders.
+    Uses a 60s single-flight TTL cache so concurrent UI requests never rescan all tickers repeatedly.
     """
+    with _SCREENER_LOCK:
+        now = time.monotonic()
+        if not force_refresh and _SCREENER_CACHE["data"] is not None and (now - float(_SCREENER_CACHE["ts"])) < 60.0:
+            return _SCREENER_CACHE["data"]
+        res = _compute_market_screener_uncached(force_refresh=force_refresh)
+        _SCREENER_CACHE["ts"] = time.monotonic()
+        _SCREENER_CACHE["data"] = res
+        return res
+
+
+def _compute_market_screener_uncached(force_refresh: bool = False) -> Dict[str, Any]:
     rows: List[Dict[str, Any]] = []
 
     for item in SCREENER_UNIVERSE:
