@@ -79,6 +79,69 @@ def _seed_oof_audit_if_empty(ticker: str, db: Session, n_seed: int = 12) -> None
     db.commit()
 
 
+def _normalize_naive_ts(val) -> pd.Timestamp:
+    """Normalize a timestamp or TimestampIndex safely to tz-naive midnight UTC/session date."""
+    ts = pd.Timestamp(val)
+    if ts.tzinfo is not None:
+        ts = ts.tz_convert("UTC").tz_localize(None)
+    return ts.normalize()
+
+
+def _settle_pending_records(db: Session, ticker: Optional[str] = None) -> int:
+    """Settle unsettled predictions whose T+1 trading session close already exists in market data."""
+    query = db.query(PredictionAudit).filter(PredictionAudit.settled_at.is_(None))
+    if ticker:
+        query = query.filter(PredictionAudit.ticker == normalize_ticker_input(ticker))
+
+    pending = query.all()
+    if not pending:
+        return 0
+
+    settled_count = 0
+    cache_dfs = {}
+
+    for rec in pending:
+        if rec.ticker not in cache_dfs:
+            try:
+                df, _ = fetch_market_data(rec.ticker, period="1y")
+                if df is not None and not df.empty:
+                    df = df.copy()
+                    idx = pd.to_datetime(df.index)
+                    if idx.tz is not None:
+                        idx = idx.tz_convert("UTC").tz_localize(None)
+                    df.index = idx.normalize()
+                cache_dfs[rec.ticker] = df
+            except Exception:
+                cache_dfs[rec.ticker] = pd.DataFrame()
+        df = cache_dfs[rec.ticker]
+        if df is None or df.empty:
+            continue
+
+        cutoff_date = _normalize_naive_ts(rec.data_cutoff_timestamp)
+        future_rows = df.loc[df.index > cutoff_date]
+        base_rows = df.loc[df.index <= cutoff_date]
+
+        if not future_rows.empty and not base_rows.empty:
+            prev_close = float(base_rows["Close"].iloc[-1])
+            next_close = float(future_rows["Close"].iloc[0])
+            if prev_close <= 0:
+                continue
+            actual_ret = (next_close / prev_close) - 1.0
+            hurdle = _causal_vol_hurdle(base_rows["Close"], settings.TRANSACTION_COST_BPS)
+            actual_dir = 1 if actual_ret > hurdle else 0
+
+            rec.actual_return = round(actual_ret, 5)
+            rec.actual_direction = actual_dir
+            rec.outcome_hit = rec.predicted_direction == actual_dir
+            rec.brier_contribution = round((rec.calibrated_probability - actual_dir) ** 2, 5)
+            rec.settled_at = datetime.now(timezone.utc)
+            settled_count += 1
+
+    if settled_count > 0:
+        db.commit()
+    return settled_count
+
+
 @router.get("", response_model=List[AuditTrailItem])
 def list_audit_trail(
     ticker: Optional[str] = Query(None),
@@ -89,7 +152,10 @@ def list_audit_trail(
     if ticker:
         clean_ticker = normalize_ticker_input(ticker)
         _seed_oof_audit_if_empty(clean_ticker, db)
+        _settle_pending_records(db, clean_ticker)
         query = query.filter(PredictionAudit.ticker == clean_ticker)
+    else:
+        _settle_pending_records(db, None)
 
     rows = query.order_by(PredictionAudit.data_cutoff_timestamp.desc()).limit(limit).all()
 
@@ -134,40 +200,7 @@ def settle_pending_predictions(
     db: Session = Depends(get_db),
 ):
     """Check unsettled predictions whose target date has closed and record actual outcomes."""
-    query = db.query(PredictionAudit).filter(PredictionAudit.settled_at.is_(None))
-    if ticker:
-        query = query.filter(PredictionAudit.ticker == normalize_ticker_input(ticker))
-
-    pending = query.all()
-    if not pending:
+    settled_count = _settle_pending_records(db, ticker)
+    if settled_count == 0:
         return {"settled_count": 0, "message": "No pending predictions eligible for settlement."}
-
-    settled_count = 0
-    cache_dfs = {}
-
-    for rec in pending:
-        if rec.ticker not in cache_dfs:
-            df, _ = fetch_market_data(rec.ticker, period="1y")
-            cache_dfs[rec.ticker] = df
-        df = cache_dfs[rec.ticker]
-
-        cutoff_date = pd.Timestamp(rec.data_cutoff_timestamp).tz_localize(None).normalize()
-        future_rows = df.loc[df.index > cutoff_date]
-        base_rows = df.loc[df.index <= cutoff_date]
-
-        if not future_rows.empty and not base_rows.empty:
-            prev_close = float(base_rows["Close"].iloc[-1])
-            next_close = float(future_rows["Close"].iloc[0])
-            actual_ret = (next_close / prev_close) - 1.0
-            hurdle = _causal_vol_hurdle(base_rows["Close"], settings.TRANSACTION_COST_BPS)
-            actual_dir = 1 if actual_ret > hurdle else 0
-
-            rec.actual_return = round(actual_ret, 5)
-            rec.actual_direction = actual_dir
-            rec.outcome_hit = rec.predicted_direction == actual_dir
-            rec.brier_contribution = round((rec.calibrated_probability - actual_dir) ** 2, 5)
-            rec.settled_at = datetime.now(timezone.utc)
-            settled_count += 1
-
-    db.commit()
     return {"settled_count": settled_count, "message": f"Settled {settled_count} predictions."}
