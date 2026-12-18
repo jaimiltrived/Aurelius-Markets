@@ -23,6 +23,10 @@ logger = logging.getLogger(__name__)
 _YF_OFFLINE_UNTIL: float = 0.0
 _WRITE_LOCKS_GUARD = threading.Lock()
 _WRITE_LOCKS: Dict[str, threading.Lock] = {}
+_MEM_CACHE_LOCK = threading.Lock()
+_MEM_MARKET_CACHE: Dict[Tuple[str, str, str, int], Dict[str, Any]] = {}
+_MEM_CROSS_CACHE: Dict[Tuple[str, str], Dict[str, Any]] = {}
+_MEM_MARKET_TTL_SEC = 120.0
 
 
 def _get_symbol_lock(ticker: str) -> threading.Lock:
@@ -228,6 +232,17 @@ def fetch_market_data_with_meta(
     meta_path: Path = cache_path.with_suffix(".meta.json")
     exchange = infer_exchange(clean_ticker)
 
+    yf_unpatched = getattr(yf.download, "__module__", "").startswith("yfinance")
+    mem_key = (str(CACHE_DIR), clean_ticker, period, int(cache_ttl_hours))
+    if not force_refresh and yf_unpatched:
+        with _MEM_CACHE_LOCK:
+            mem_hit = _MEM_MARKET_CACHE.get(mem_key)
+        if mem_hit is not None and (time.monotonic() - float(mem_hit["ts"])) < _MEM_MARKET_TTL_SEC:
+            expected_mtime = mem_hit.get("mtime_ns")
+            cur_mtime = cache_path.stat().st_mtime_ns if cache_path.exists() else None
+            if expected_mtime == cur_mtime and mem_hit["snapshot"].data_source != "synthetic_fallback":
+                return mem_hit["df"].copy(), mem_hit["hash"], mem_hit["snapshot"]
+
     df: pd.DataFrame | None = None
     stale_fallback_df: pd.DataFrame | None = None
     data_source = "yahoo_finance_live"
@@ -368,8 +383,8 @@ def fetch_market_data_with_meta(
     cutoff_ts = exchange_cutoff_utc(df.index[-1], exchange)
     now_utc = datetime.now(timezone.utc)
 
-    # Hash complete normalized dataset + provenance metadata (not just tail 50 rows)
-    full_bytes = df.to_csv().encode("utf-8")
+    # Fast deterministic hash over complete normalized dataset + provenance metadata (avoids slow CSV serialization)
+    full_bytes = pd.util.hash_pandas_object(df, index=True).values.tobytes()
     meta_prefix = f"{clean_ticker}:{exchange}:{data_source}:adj=True:v2:{len(df)}:".encode("utf-8")
     dataset_hash = hashlib.sha256(meta_prefix + full_bytes).hexdigest()[:16]
 
@@ -385,6 +400,16 @@ def fetch_market_data_with_meta(
         integrity_warnings=all_warnings,
         raw_integrity_warnings=raw_warnings,
     )
+    if data_source != "synthetic_fallback" and yf_unpatched:
+        with _MEM_CACHE_LOCK:
+            _MEM_MARKET_CACHE[mem_key] = {
+                "ts": time.monotonic(),
+                "mtime_ns": cache_path.stat().st_mtime_ns if cache_path.exists() else None,
+                "df": df.copy(),
+                "hash": dataset_hash,
+                "snapshot": snapshot,
+            }
+            _MEM_CROSS_CACHE.clear() if clean_ticker in {"SPY", "^VIX", "^TNX", "HYG", "IEF"} and force_refresh else None
     return df, dataset_hash, snapshot
 
 
@@ -415,13 +440,34 @@ def fetch_vix_series(period: str = "5y") -> pd.Series:
 def fetch_cross_asset_context(period: str = "5y") -> Dict[str, pd.Series]:
     """
     Fetch cross-asset benchmark & macro series (SPY equity beta, ^VIX volatility,
-    ^TNX 10Y Treasury yield, HYG/IEF credit spread proxies) with local caching.
+    ^TNX 10Y Treasury yield, HYG/IEF credit spread proxies) with local & RAM caching.
     """
+    yf_unpatched = getattr(yf.download, "__module__", "").startswith("yfinance")
+    ck = (str(CACHE_DIR), period)
+    if yf_unpatched:
+        with _MEM_CACHE_LOCK:
+            hit = _MEM_CROSS_CACHE.get(ck)
+        if hit is not None and (time.monotonic() - float(hit["ts"])) < _MEM_MARKET_TTL_SEC:
+            return {k: s.copy() for k, s in hit["data"].items()}
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    targets = [("spy", "SPY"), ("vix", "^VIX"), ("tnx", "^TNX"), ("hyg", "HYG"), ("ief", "IEF")]
     context: Dict[str, pd.Series] = {}
-    for key, sym in [("spy", "SPY"), ("vix", "^VIX"), ("tnx", "^TNX"), ("hyg", "HYG"), ("ief", "IEF")]:
+
+    def _load_one(item: tuple[str, str]) -> tuple[str, pd.Series]:
+        key, sym = item
         try:
             cdf, _ = fetch_market_data(sym, period=period)
-            context[key] = cdf["Close"].rename(key)
+            return key, cdf["Close"].rename(key)
         except Exception:
-            context[key] = pd.Series(dtype=float, name=key)
+            return key, pd.Series(dtype=float, name=key)
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        for key, series in pool.map(_load_one, targets):
+            context[key] = series
+
+    if yf_unpatched:
+        with _MEM_CACHE_LOCK:
+            _MEM_CROSS_CACHE[ck] = {"ts": time.monotonic(), "data": {k: s.copy() for k, s in context.items()}}
     return context
