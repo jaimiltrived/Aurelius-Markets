@@ -518,3 +518,163 @@ export const OrderBlockTerminal: React.FC<Props> = ({
           glowBlue: true,
         });
       } else {
+        const midSplit = xStart + (spineX - xStart) * 0.45;
+        rasters.push({
+          id: `rr-a-${i}`,
+          x1: xStart,
+          x2: midSplit,
+          y,
+          color: '#f43f5e',
+          opacity: 0.14 + (1 - frac) * 0.16,
+          width: 0.9,
+          dash: i % 2 === 0 ? '1.5 2.5' : '2 3',
+          squareNode: i % 5 === 1 && frac < 0.78,
+        });
+        rasters.push({
+          id: `rr-b-${i}`,
+          x1: midSplit,
+          x2: spineX,
+          y,
+          color: '#fb7185',
+          opacity: 0.2 + (1 - frac) * 0.22,
+          width: 1.0,
+          dash: '2 1.8',
+        });
+      }
+    }
+
+    // Central Concave Crescent Ladder (Right of the vertical white spine, matching media_1797587532790_e4d4789a.jpg!)
+    // Widest right below top Collector Box & right above bottom Collector Box, narrowest at midY!
+    const ladderTop = bullGate.bottom + 2;
+    const ladderBot = bearGate.top - 2;
+    const ladderSteps = 44;
+    for (let i = 0; i < ladderSteps; i++) {
+      const frac = i / (ladderSteps - 1);
+      const y = ladderTop + frac * (ladderBot - ladderTop);
+      const distFromCenter = Math.abs(frac - 0.5) * 2; // 1 at top/bot, 0 at midY
+      const rungLen = 10 + Math.pow(distFromCenter, 1.55) * (bullGate.w - 10);
+      rasters.push({
+        id: `cres-${i}`,
+        x1: spineX,
+        x2: spineX + rungLen,
+        y,
+        color: frac < 0.47 ? '#34d399' : frac > 0.53 ? '#fb7185' : '#e2e8f0',
+        opacity: 0.22 + distFromCenter * 0.22,
+        width: 0.85,
+      });
+    }
+
+    // 2. Organic Jagged Ridge Curves Driven by Real Stock Sparklines (from originX,originY -> spineX,yTarget)
+    const mesh: AmbientStrand[] = [];
+    const buildJaggedWavePath = (
+      xStart: number,
+      yStart: number,
+      xEnd: number,
+      yEnd: number,
+      spark: number[] | undefined,
+      seed: number,
+      isBull: boolean
+    ) => {
+      const steps = 16;
+      const pts: Array<{ x: number; y: number }> = [];
+      const minS = spark && spark.length ? Math.min(...spark) : 0;
+      const maxS = spark && spark.length ? Math.max(...spark) : 1;
+      const sSpan = Math.max(1e-6, maxS - minS);
+
+      for (let k = 0; k <= steps; k++) {
+        const t = k / steps;
+        const x = xStart + t * (xEnd - xStart);
+        // Base smooth curve from (xStart, yStart) -> (xEnd, yEnd)
+        const ease = 1 - Math.pow(1 - t, 1.85);
+        let y = yStart + ease * (yEnd - yStart);
+
+        // Add subtle organic stock-ridge jitter in the middle (0 at endpoints)
+        const envelope = Math.sin(t * Math.PI);
+        let wave = Math.sin(t * Math.PI * (3 + (seed % 3)) + seed) * 7.5;
+        if (spark && spark.length >= 4) {
+          const sIdx = Math.min(spark.length - 1, Math.floor(t * (spark.length - 1)));
+          const normS = (spark[sIdx] - minS) / sSpan - 0.5;
+          wave += normS * 16;
+        }
+        y += wave * envelope * (isBull ? -0.75 : 0.75);
+
+        // Clamp strictly within bull/bear half so waves never cross the horizon or shoot off screen
+        if (isBull) {
+          y = Math.max(bullGate.top + 1, Math.min(yStart - 1, y));
+        } else {
+          y = Math.min(bearGate.bottom - 1, Math.max(yStart + 1, y));
+        }
+        if (k === 0) y = yStart;
+        if (k === steps) y = yEnd;
+        pts.push({ x, y });
+      }
+
+      const d = pts
+        .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+        .join(' ');
+      const dotIdx = 6 + (seed % 7);
+      return { d, dotX: pts[dotIdx].x, dotY: pts[dotIdx].y };
+    };
+
+    const bullCurveCount = Math.max(14, bullRows.length);
+    for (let i = 0; i < bullCurveCount; i++) {
+      const frac = i / Math.max(1, bullCurveCount - 1);
+      const yTarget = bullGate.top + 4 + frac * Math.max(12, bullGate.h - 8);
+      const row = bullRows[i % Math.max(1, bullRows.length)];
+      const wave = buildJaggedWavePath(originX, originY, spineX, yTarget, row?.sparkline, i + 1, true);
+      mesh.push({
+        id: `ridge-bu-${i}`,
+        d: wave.d,
+        color: i % 6 === 3 ? '#38bdf8' : '#34d399',
+        opacity: i % 3 === 0 ? 0.42 : 0.2,
+        width: i % 4 === 0 ? 1.1 : 0.7,
+        dotX: i % 2 === 0 ? wave.dotX : undefined,
+        dotY: i % 2 === 0 ? wave.dotY : undefined,
+      });
+    }
+
+    const bearCurveCount = Math.max(14, bearRows.length);
+    for (let i = 0; i < bearCurveCount; i++) {
+      const frac = i / Math.max(1, bearCurveCount - 1);
+      const yTarget = bearGate.top + 4 + frac * Math.max(12, bearGate.h - 8);
+      const row = bearRows[i % Math.max(1, bearRows.length)];
+      const wave = buildJaggedWavePath(originX, originY, spineX, yTarget, row?.sparkline, i + 11, false);
+      mesh.push({
+        id: `ridge-be-${i}`,
+        d: wave.d,
+        color: i % 7 === 4 ? '#38bdf8' : '#fb7185',
+        opacity: i % 3 === 0 ? 0.42 : 0.2,
+        width: i % 4 === 0 ? 1.1 : 0.7,
+        dotX: i % 2 === 1 ? wave.dotX : undefined,
+        dotY: i % 2 === 1 ? wave.dotY : undefined,
+      });
+    }
+
+    // 3. Real DOM-Anchored Cross-Stage Pathways (with graceful curves around the crescent void!)
+    const nextPaths: FlowPathSegment[] = [];
+    const buildFlowForList = (rows: OrderBlockBoardRow[], isBull: boolean) => {
+      const gate = isBull ? bullGate : bearGate;
+      const n = Math.max(1, rows.length);
+
+      rows.forEach((row, idx) => {
+        const frac = n === 1 ? 0.5 : idx / (n - 1);
+        const gateY = gate.top + 6 + frac * Math.max(10, gate.h - 12);
+
+        const secEl = sectorRefs.current[row.sector];
+        const secRect = rel(secEl);
+        if (secRect) {
+          const x1 = secRect.right;
+          const y1 = secRect.cy;
+          const x2 = gate.left;
+          const y2 = gateY;
+          const dx = Math.max(24, (x2 - x1) * 0.54);
+          nextPaths.push({
+            id: `s2g-${isBull ? 'bu' : 'be'}-${row.ticker}`,
+            d: `M ${x1.toFixed(1)},${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)},${y1.toFixed(1)} ${(x2 - dx).toFixed(1)},${y2.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`,
+            ticker: row.ticker,
+            sector: row.sector,
+            isBull,
+            stage: 'sector-to-gate',
+            x1,
+            y1,
+            x2,
