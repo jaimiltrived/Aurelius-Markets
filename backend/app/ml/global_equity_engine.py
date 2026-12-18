@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import functools
 import hashlib
 import json
 import logging
 import math
+import pickle
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -20,7 +23,7 @@ from sklearn.metrics import balanced_accuracy_score, brier_score_loss, log_loss,
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
 
-from app.core.config import CACHE_DIR
+from app.core.config import ARTIFACTS_DIR, CACHE_DIR
 from app.ml.asset_adapters import (
     ASSET_CLASS_HORIZONS,
     AssetAdapterSpec,
@@ -63,6 +66,15 @@ GLOBAL_STOCK_FEATURES: List[str] = UNIVERSAL_FEATURES + [
     "sector_rel_mom_21d",
     "ex_breadth_above_sma20",
     "ex_breadth_above_sma50",
+    "rev_1d_z",
+    "mom_63d_vol_adj",
+    "trend_eff_21d",
+    "vol_comp_5_60",
+    "dist_252d_high",
+    "bench_ret_5d",
+    "bench_ret_21d",
+    "beta_21d",
+    "idio_rev_5d_z",
     "is_india_exchange",
 ]
 
@@ -141,8 +153,158 @@ DEFAULT_GLOBAL_EQUITY_SEEDS: List[str] = [
     "ROSSARI.BO",
 ]
 
+_ENGINE_LOCK = threading.RLock()
 _SHARED_PANEL_CACHE: Dict[str, Any] = {}
 _GLOBAL_HORIZON_BUNDLES: Dict[Tuple[str, str], Dict[str, Any]] = {}
+_BENCHMARK_RESPONSE_CACHE: Dict[Tuple[str, Tuple[str, ...]], Dict[str, Any]] = {}
+
+
+def _synchronized_engine(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _ENGINE_LOCK:
+            return fn(*args, **kwargs)
+    return wrapper
+
+
+def invalidate_shared_panel_cache() -> None:
+    with _ENGINE_LOCK:
+        _SHARED_PANEL_CACHE.clear()
+        _BENCHMARK_RESPONSE_CACHE.clear()
+
+GLOBAL_ARTIFACTS_DIR: Path = ARTIFACTS_DIR / "global_equity"
+GLOBAL_ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+PRODUCTION_POINTER_PATH: Path = GLOBAL_ARTIFACTS_DIR / "production_pointer.json"
+
+
+def _serialize_nn_tuple(nn_tuple: Any) -> Dict[str, Any]:
+    model, scaler, platt_cal = nn_tuple[0], nn_tuple[1], (nn_tuple[2] if len(nn_tuple) >= 3 else None)
+    first_linear = next((m for m in model.modules() if isinstance(m, nn.Linear)), None)
+    in_dim = int(first_linear.in_features) if first_linear is not None else len(GLOBAL_STOCK_FEATURES)
+    return {
+        "in_dim": in_dim,
+        "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
+        "scaler": scaler,
+        "platt_cal": platt_cal,
+    }
+
+
+def _deserialize_nn_tuple(blob: Dict[str, Any]) -> Tuple[Any, StandardScaler, Any]:
+    model = _PyTorchTabularNet(int(blob["in_dim"]))
+    model.load_state_dict(blob["state_dict"])
+    model.eval()
+    return model, blob["scaler"], blob.get("platt_cal")
+
+
+def get_global_artifact_path(universe_hash: str, horizon_code: str) -> Path:
+    safe_u = "".join(ch for ch in str(universe_hash) if ch.isalnum() or ch in {"_", "-"})[:24]
+    safe_h = "".join(ch for ch in str(horizon_code).upper() if ch.isalnum())[:8]
+    return GLOBAL_ARTIFACTS_DIR / f"global_{safe_u}_{safe_h}.pkl"
+
+
+def save_global_equity_bundle_to_disk(bundle: Dict[str, Any]) -> Path:
+    u_hash = str(bundle["universe_hash"])
+    h_code = str(bundle["horizon_code"]).upper()
+    out_path = get_global_artifact_path(u_hash, h_code)
+    tmp_path = out_path.with_suffix(".tmp.pkl")
+    payload = dict(bundle)
+    if "nn_tuple" in payload and not isinstance(payload["nn_tuple"], dict):
+        payload["nn_state"] = _serialize_nn_tuple(payload["nn_tuple"])
+        del payload["nn_tuple"]
+    with open(tmp_path, "wb") as f:
+        pickle.dump(payload, f, protocol=pickle.HIGHEST_PROTOCOL)
+    tmp_path.replace(out_path)
+    return out_path
+
+
+def _load_global_equity_bundle_from_disk(universe_hash: str, horizon_code: str) -> Optional[Dict[str, Any]]:
+    path = get_global_artifact_path(universe_hash, horizon_code)
+    if not path.exists():
+        return None
+    try:
+        with open(path, "rb") as f:
+            payload = pickle.load(f)
+        xgb_m = payload.get("xgb")
+        if getattr(xgb_m, "n_features_in_", None) != len(GLOBAL_STOCK_FEATURES):
+            return None
+        if "nn_state" in payload:
+            payload["nn_tuple"] = _deserialize_nn_tuple(payload.pop("nn_state"))
+        payload["loaded_from_disk"] = True
+        payload["artifact_path"] = str(path)
+        return payload
+    except Exception as exc:
+        logger.warning("Failed loading global equity artifact %s: %s", path, exc)
+        return None
+
+
+def get_active_production_pointer() -> Optional[Dict[str, Any]]:
+    if not PRODUCTION_POINTER_PATH.exists():
+        return None
+    try:
+        data = json.loads(PRODUCTION_POINTER_PATH.read_text(encoding="utf-8"))
+        u_hash = data.get("universe_hash", "")
+        horizons = data.get("horizons", [])
+        data["persisted_artifacts_ready"] = all(
+            get_global_artifact_path(u_hash, hc).exists() for hc in horizons
+        ) if u_hash and horizons else False
+        return data
+    except Exception:
+        return None
+
+
+def activate_global_equity_production_snapshot(
+    snapshot_id: str,
+    universe_hash: str,
+    model_version: str,
+    horizons: List[str],
+    actor: str = "system",
+    action: str = "PROMOTE",
+) -> Dict[str, Any]:
+    artifact_paths = {
+        hc: str(get_global_artifact_path(universe_hash, hc))
+        for hc in horizons
+        if get_global_artifact_path(universe_hash, hc).exists()
+    }
+    pointer = {
+        "snapshot_id": str(snapshot_id),
+        "universe_hash": str(universe_hash),
+        "model_version": str(model_version),
+        "horizons": [h.upper() for h in horizons],
+        "artifact_paths": artifact_paths,
+        "persisted_artifacts_ready": len(artifact_paths) > 0,
+        "action": action,
+        "promoted_by": actor,
+        "promoted_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
+    tmp_p = PRODUCTION_POINTER_PATH.with_suffix(".tmp.json")
+    tmp_p.write_text(json.dumps(pointer, indent=2), encoding="utf-8")
+    tmp_p.replace(PRODUCTION_POINTER_PATH)
+
+    # Preload into RAM cache cleanly when disk artifacts exist
+    for hc in pointer["horizons"]:
+        loaded = _load_global_equity_bundle_from_disk(universe_hash, hc)
+        if loaded is not None:
+            _GLOBAL_HORIZON_BUNDLES[(universe_hash, hc)] = loaded
+    return pointer
+
+
+def load_production_global_equity_bundles() -> Dict[str, Any]:
+    """Startup loader: hydrate promoted disk artifacts into memory without blocking cold training."""
+    ptr = get_active_production_pointer()
+    if not ptr:
+        return {"loaded": 0, "active_snapshot_id": None}
+    u_hash = str(ptr.get("universe_hash") or "")
+    loaded_h: List[str] = []
+    for hc in ptr.get("horizons", []):
+        key = (u_hash, str(hc).upper())
+        if key not in _GLOBAL_HORIZON_BUNDLES:
+            b = _load_global_equity_bundle_from_disk(u_hash, str(hc).upper())
+            if b is not None:
+                _GLOBAL_HORIZON_BUNDLES[key] = b
+                loaded_h.append(str(hc).upper())
+        else:
+            loaded_h.append(str(hc).upper())
+    return {"loaded": len(loaded_h), "horizons": loaded_h, "active_snapshot_id": ptr.get("snapshot_id"), "universe_hash": u_hash}
 
 
 def classify_exchange_bucket(symbol: str, exchange_label: str | None = None) -> str:
@@ -159,6 +321,8 @@ def classify_exchange_bucket(symbol: str, exchange_label: str | None = None) -> 
 
 
 def _load_cross_asset_with_benchmarks() -> Dict[str, pd.Series]:
+    from concurrent.futures import ThreadPoolExecutor
+
     out: Dict[str, pd.Series] = {}
     targets = [
         ("SPY", ["SPY", "spy"]),
@@ -169,15 +333,23 @@ def _load_cross_asset_with_benchmarks() -> Dict[str, pd.Series]:
         ("HYG", ["HYG", "hyg"]),
         ("IEF", ["IEF", "ief"]),
     ]
-    for sym, keys in targets:
+
+    def _fetch_one(item: Tuple[str, List[str]]) -> Tuple[List[str], Optional[pd.Series]]:
+        sym, keys = item
         safe_name = sanitize_ticker_for_filename(sym)
         req_period = "50y" if (CACHE_DIR / f"{safe_name}_50y.parquet").exists() else "5y"
         df, _, snap = fetch_market_data_with_meta(sym, period=req_period)
         if snap.integrity_passed and snap.data_source != "synthetic_fallback" and not df.empty:
             s = df["Close"].astype(float).copy()
             s.index = pd.to_datetime(s.index).tz_localize(None).normalize()
-            for k in keys:
-                out[k] = s
+            return keys, s
+        return keys, None
+
+    with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+        for keys, s in pool.map(_fetch_one, targets):
+            if s is not None:
+                for k in keys:
+                    out[k] = s
     return out
 
 
@@ -234,6 +406,18 @@ def build_stock_specific_features(
     feats["atr_ratio_14"] = (tr.rolling(14).mean() / close.replace(0.0, np.nan)).fillna(0.02)
     feats["rsi_slope_5"] = (feats["rsi_14"] - feats["rsi_14"].shift(5)).fillna(0.0)
 
+    # Strictly causal statistical momentum, short-term reversal & volatility-compression signals
+    daily_vol = (feats["vol_21d"].replace(0.0, np.nan) / math.sqrt(252.0)).clip(lower=0.005).fillna(0.012)
+    feats["rev_1d_z"] = (-feats["ret_1d"] / daily_vol).clip(-4.0, 4.0).fillna(0.0)
+    feats["mom_63d_vol_adj"] = (feats["ret_63d"] / feats["vol_21d"].replace(0.0, np.nan).clip(lower=0.08)).clip(-5.0, 5.0).fillna(0.0)
+    abs_path_21 = close.diff().abs().rolling(21).sum().replace(0.0, np.nan)
+    feats["trend_eff_21d"] = ((close - close.shift(21)).abs() / abs_path_21).clip(0.0, 1.0).fillna(0.35)
+    vol_5_s = close.pct_change().rolling(5).std() * math.sqrt(252.0)
+    vol_60_s = close.pct_change().rolling(60, min_periods=20).std() * math.sqrt(252.0)
+    feats["vol_comp_5_60"] = (vol_5_s / vol_60_s.replace(0.0, np.nan).clip(lower=0.05)).clip(0.2, 3.0).fillna(1.0)
+    roll_hi_252 = close.rolling(252, min_periods=40).max().replace(0.0, np.nan)
+    feats["dist_252d_high"] = ((close / roll_hi_252) - 1.0).clip(-0.75, 0.0).fillna(-0.10)
+
     is_india = 1.0 if (spec.canonical_symbol.endswith((".NS", ".BO")) or spec.quote_currency == "INR") else 0.0
     feats["is_india_exchange"] = is_india
 
@@ -253,16 +437,34 @@ def build_stock_specific_features(
         feats["rel_alpha_5d"] = (feats["ret_5d"] - b_ret5).fillna(0.0)
         feats["rel_alpha_21d"] = (feats["ret_21d"] - b_ret21).fillna(0.0)
         feats["corr_bench_21d"] = feats["ret_1d"].rolling(21).corr(b_ret1).clip(-1.0, 1.0).fillna(0.5)
+        feats["bench_ret_5d"] = b_ret5.clip(-0.35, 0.35).fillna(0.0)
+        feats["bench_ret_21d"] = b_ret21.clip(-0.50, 0.50).fillna(0.0)
+        b_var21 = b_ret1.rolling(21).var().replace(0.0, np.nan).clip(lower=1e-6)
+        beta_raw = (feats["ret_1d"].rolling(21).cov(b_ret1) / b_var21).clip(0.0, 3.0).fillna(1.0)
+        feats["beta_21d"] = beta_raw
+        feats["idio_rev_5d_z"] = (-(feats["ret_5d"] - beta_raw * feats["bench_ret_5d"]) / (daily_vol * math.sqrt(5.0))).clip(-4.0, 4.0).fillna(0.0)
     elif fallback_s is not None and not fallback_s.empty:
         aligned_b = fallback_s.reindex(work_df.index).ffill(limit=5)
         b_ret1 = aligned_b.pct_change(1)
-        feats["rel_alpha_5d"] = (feats["ret_5d"] - aligned_b.pct_change(5)).fillna(0.0)
-        feats["rel_alpha_21d"] = (feats["ret_21d"] - aligned_b.pct_change(21)).fillna(0.0)
+        b_ret5 = aligned_b.pct_change(5)
+        b_ret21 = aligned_b.pct_change(21)
+        feats["rel_alpha_5d"] = (feats["ret_5d"] - b_ret5).fillna(0.0)
+        feats["rel_alpha_21d"] = (feats["ret_21d"] - b_ret21).fillna(0.0)
         feats["corr_bench_21d"] = feats["ret_1d"].rolling(21).corr(b_ret1).clip(-1.0, 1.0).fillna(0.5)
+        feats["bench_ret_5d"] = b_ret5.clip(-0.35, 0.35).fillna(0.0)
+        feats["bench_ret_21d"] = b_ret21.clip(-0.50, 0.50).fillna(0.0)
+        b_var21 = b_ret1.rolling(21).var().replace(0.0, np.nan).clip(lower=1e-6)
+        beta_raw = (feats["ret_1d"].rolling(21).cov(b_ret1) / b_var21).clip(0.0, 3.0).fillna(1.0)
+        feats["beta_21d"] = beta_raw
+        feats["idio_rev_5d_z"] = (-(feats["ret_5d"] - beta_raw * feats["bench_ret_5d"]) / (daily_vol * math.sqrt(5.0))).clip(-4.0, 4.0).fillna(0.0)
     else:
         feats["rel_alpha_5d"] = 0.0
         feats["rel_alpha_21d"] = 0.0
         feats["corr_bench_21d"] = 0.5
+        feats["bench_ret_5d"] = 0.0
+        feats["bench_ret_21d"] = 0.0
+        feats["beta_21d"] = 1.0
+        feats["idio_rev_5d_z"] = 0.0
 
     # Neutral defaults for cross-sectional features; enriched per-exchange in _enrich_exchange_cross_sectional_features
     feats["cs_ret_5d_rank"] = 0.5
@@ -436,13 +638,16 @@ def _load_optional_db_session():
         return None
 
 
+@_synchronized_engine
 def _get_or_build_shared_panel(
     force_refresh: bool = False,
     custom_fixtures: Optional[Dict[str, pd.DataFrame]] = None,
     db: Any = None,
 ) -> Dict[str, Any]:
-    if custom_fixtures is None and not force_refresh and _SHARED_PANEL_CACHE.get("ready") and db is None:
+    if custom_fixtures is None and not force_refresh and _SHARED_PANEL_CACHE.get("ready"):
         return _SHARED_PANEL_CACHE
+    if force_refresh and custom_fixtures is None:
+        _BENCHMARK_RESPONSE_CACHE.clear()
 
     cross_asset = _load_cross_asset_with_benchmarks()
     stock_entries: Dict[str, Dict[str, Any]] = {}
@@ -491,10 +696,13 @@ def _get_or_build_shared_panel(
                 }
                 universe_hashes[spec.canonical_symbol] = stock_entries[spec.canonical_symbol]["dataset_hash"]
         else:
+            from concurrent.futures import ThreadPoolExecutor
+
             symbols, manifest = discover_verified_equity_universe()
             period_by_sym: Dict[str, str] = {}
             rows_by_sym: Dict[str, int] = {}
-            for sym in symbols:
+
+            def _load_stock_worker(sym: str) -> Optional[Tuple[str, Dict[str, Any], str, int, str]]:
                 spec = resolve_universal_adapter(sym)
                 safe_name = sanitize_ticker_for_filename(spec.canonical_symbol)
                 req_period = "50y" if (CACHE_DIR / f"{safe_name}_50y.parquet").exists() else "5y"
@@ -503,30 +711,50 @@ def _get_or_build_shared_panel(
                     req_period = "5y"
                     df, ds_hash, snap = fetch_market_data_with_meta(spec.canonical_symbol, period="5y")
                 if not snap.integrity_passed or snap.data_source == "synthetic_fallback":
-                    continue
+                    return None
                 df = df.copy()
                 df.index = pd.to_datetime(df.index).tz_localize(None).normalize()
                 df = df.sort_index()
                 feats = build_stock_specific_features(df, spec, cross_asset=cross_asset)
+                reg_info = {"label": "Uncertain / Insufficient Regime History", "confidence": 0.5}
                 try:
-                    pit_df = attach_pit_features_to_dates(pit_db, spec.canonical_symbol, pd.DatetimeIndex(feats.index))
+                    reg_cols = feats[["ret_5d", "ret_21d", "vol_21d", "parkinson_vol_10d"]].dropna()
+                    if len(reg_cols) >= 90:
+                        det = MarketRegimeDetector(n_states=3).fit(reg_cols.iloc[:-20] if len(reg_cols) > 120 else reg_cols)
+                        reg_info = det.describe_latest(reg_cols.iloc[-20:] if len(reg_cols) > 120 else reg_cols)
                 except Exception:
-                    pit_df = attach_pit_features_to_dates(None, spec.canonical_symbol, pd.DatetimeIndex(feats.index))
-                pit_fund_rows_attached += int((pit_df["pit_fund_available"] > 0.5).sum())
-                pit_news_rows_attached += int((pit_df["pit_news_available"] > 0.5).sum())
-                stock_entries[spec.canonical_symbol] = {
+                    pass
+                entry = {
                     "spec": spec,
                     "exchange_bucket": classify_exchange_bucket(spec.canonical_symbol, spec.exchange_or_source),
                     "df": df,
                     "feats": feats,
-                    "pit_feats": pit_df,
+                    "regime_info": reg_info,
                     "history_period_used": req_period,
                     "data_source": snap.data_source,
                     "dataset_hash": ds_hash,
                 }
-                period_by_sym[spec.canonical_symbol] = req_period
-                rows_by_sym[spec.canonical_symbol] = int(len(df))
-                universe_hashes[spec.canonical_symbol] = ds_hash
+                return spec.canonical_symbol, entry, req_period, int(len(df)), ds_hash
+
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                loaded_items = list(pool.map(_load_stock_worker, symbols))
+
+            for item in loaded_items:
+                if item is None:
+                    continue
+                canon_s, entry, req_p, n_rows, ds_h = item
+                try:
+                    pit_df = attach_pit_features_to_dates(pit_db, canon_s, pd.DatetimeIndex(entry["feats"].index))
+                except Exception:
+                    pit_df = attach_pit_features_to_dates(None, canon_s, pd.DatetimeIndex(entry["feats"].index))
+                pit_fund_rows_attached += int((pit_df["pit_fund_available"] > 0.5).sum())
+                pit_news_rows_attached += int((pit_df["pit_news_available"] > 0.5).sum())
+                entry["pit_feats"] = pit_df
+                stock_entries[canon_s] = entry
+                period_by_sym[canon_s] = req_p
+                rows_by_sym[canon_s] = n_rows
+                universe_hashes[canon_s] = ds_h
+
             for asset_row in manifest.get("assets", []):
                 s_key = asset_row.get("symbol")
                 if s_key in period_by_sym:
@@ -560,7 +788,7 @@ def _get_or_build_shared_panel(
         },
         "built_at_utc": datetime.now(timezone.utc).isoformat(),
     }
-    if custom_fixtures is None and db is None:
+    if custom_fixtures is None:
         _SHARED_PANEL_CACHE.clear()
         _SHARED_PANEL_CACHE.update(payload)
     return payload
@@ -662,13 +890,42 @@ def _predict_pytorch_nn(model_tuple: Tuple[Any, ...], X: np.ndarray) -> np.ndarr
     return np.clip(probs, 0.02, 0.98)
 
 
-def _compute_exchange_balanced_weights(exchanges: np.ndarray) -> np.ndarray:
-    """Inverse-frequency exchange weighting so NSE (~16 stocks) and US (~6 stocks) have balanced gradient influence."""
+def _compute_exchange_balanced_weights(
+    exchanges: np.ndarray,
+    dates: Optional[np.ndarray] = None,
+    horizon_sessions: int = 1,
+) -> np.ndarray:
+    """
+    Inverse-frequency exchange weighting combined with causal recency decay (half-life ~756 trading days)
+    so recent market regimes carry stronger gradient influence while multi-decade crises stay represented.
+    """
     vals, counts = np.unique(exchanges, return_counts=True)
     n_ex = max(1, len(vals))
     total = len(exchanges)
     weight_map = {str(v): total / (n_ex * float(c)) for v, c in zip(vals, counts)}
-    return np.array([weight_map[str(e)] for e in exchanges], dtype=float)
+    w = np.array([weight_map[str(e)] for e in exchanges], dtype=float)
+    if dates is not None and len(dates) == len(w) and len(dates) > 0:
+        ts = pd.to_datetime(dates)
+        max_dt = ts.max()
+        age_days = np.maximum(0.0, (max_dt - ts).days.astype(float))
+        half_life = 630.0 if horizon_sessions <= 5 else 900.0
+        recency = np.clip(np.power(0.5, age_days / half_life), 0.25, 1.0)
+        w = w * recency
+        mean_w = float(np.mean(w))
+        if mean_w > 1e-8:
+            w = w / mean_w
+    return w
+
+
+def _horizon_tree_params(h_sessions: int) -> Dict[str, Any]:
+    """Scale tree depth and leaf regularization with forward-label overlap `h_sessions`."""
+    if h_sessions >= 63:
+        return {"max_depth": 2, "min_child_weight": 65, "min_leaf": 75, "reg_lambda": 8.0, "colsample": 0.65, "rf_depth": 4}
+    if h_sessions >= 21:
+        return {"max_depth": 2, "min_child_weight": 50, "min_leaf": 60, "reg_lambda": 6.5, "colsample": 0.70, "rf_depth": 4}
+    if h_sessions >= 5:
+        return {"max_depth": 3, "min_child_weight": 35, "min_leaf": 45, "reg_lambda": 5.0, "colsample": 0.75, "rf_depth": 5}
+    return {"max_depth": 3, "min_child_weight": 20, "min_leaf": 30, "reg_lambda": 3.5, "colsample": 0.80, "rf_depth": 5}
 
 
 def compute_bootstrap_ci_detailed(
@@ -1094,30 +1351,39 @@ def _run_feature_ablation(
     }
 
 
+@_synchronized_engine
 def train_shared_global_horizon_bundle(
     horizon_code: str,
     panel: Optional[Dict[str, Any]] = None,
     force_refresh: bool = False,
     max_rows_per_stock: int = 1200,
+    persist_to_disk: bool = True,
+    db: Any = None,
 ) -> Dict[str, Any]:
     """
-    Milestone 12 Nested Purged Pipeline:
+    Milestone 12-14 Nested Purged Pipeline:
     1) Clean individual-equity pooled panel with within-exchange breadth & cross-sectional ranks.
     2) Reserves a strictly untouched Final Chronological Holdout (`final_holdout`), separated by `H`-session embargo.
     3) Inner 3-fold purged walk-forward on pre-holdout data yields validation OOF (`oof_val`), split with embargo into
        validation meta-stacker fit + calibration comparison (`Platt` vs `Isotonic` vs `Shrinkage` vs `Raw`).
-    4) Evaluates 8 baselines/models on the untouched `final_holdout` using pre-holdout fitted estimators.
+    4) Evaluates baselines/models on the untouched `final_holdout` and persists production artifact cleanly.
     """
     h_code = horizon_code.upper().strip()
     h_sessions = ASSET_CLASS_HORIZONS.get(h_code)
     if h_sessions is None:
         raise ValueError(f"Unsupported horizon '{horizon_code}'.")
 
-    panel_obj = panel if panel is not None else _get_or_build_shared_panel(force_refresh=force_refresh)
+    panel_obj = panel if panel is not None else _get_or_build_shared_panel(force_refresh=force_refresh, db=db)
     u_hash = panel_obj["universe_hash"]
     cache_key = (u_hash, h_code)
     if not force_refresh and cache_key in _GLOBAL_HORIZON_BUNDLES:
         return _GLOBAL_HORIZON_BUNDLES[cache_key]
+    is_fixture = panel_obj.get("universe_manifest", {}).get("history_expansion") == "fixture"
+    if not force_refresh and not is_fixture:
+        disk_b = _load_global_equity_bundle_from_disk(u_hash, h_code)
+        if disk_b is not None:
+            _GLOBAL_HORIZON_BUNDLES[cache_key] = disk_b
+            return disk_b
 
     stocks: Dict[str, Dict[str, Any]] = panel_obj["stocks"]
     pooled_parts: List[pd.DataFrame] = []
@@ -1212,25 +1478,26 @@ def train_shared_global_horizon_bundle(
         lq, hq = tr_slice[GLOBAL_STOCK_FEATURES].quantile(0.005), tr_slice[GLOBAL_STOCK_FEATURES].quantile(0.995)
         X_tr = tr_slice[GLOBAL_STOCK_FEATURES].clip(lower=lq, upper=hq, axis=1).values
         y_tr = tr_slice["y_true"].values.astype(int)
-        sw_tr = _compute_exchange_balanced_weights(tr_slice["exchange_bucket"].values)
+        sw_tr = _compute_exchange_balanced_weights(tr_slice["exchange_bucket"].values, tr_slice["date"].values, h_sessions)
+        hp = _horizon_tree_params(h_sessions)
         X_va = va_slice[GLOBAL_STOCK_FEATURES].clip(lower=lq, upper=hq, axis=1).values
 
         xgb_f = XGBClassifier(
-            n_estimators=100, max_depth=3, learning_rate=0.04, subsample=0.8, colsample_bytree=0.8,
-            reg_lambda=3.5, min_child_weight=20, eval_metric="logloss", random_state=42, n_jobs=2,
+            n_estimators=100, max_depth=hp["max_depth"], learning_rate=0.04, subsample=0.8, colsample_bytree=hp["colsample"],
+            reg_lambda=hp["reg_lambda"], min_child_weight=hp["min_child_weight"], eval_metric="logloss", random_state=42, n_jobs=2,
         )
         xgb_f.fit(X_tr, y_tr, sample_weight=sw_tr)
         fold_importances.append(xgb_f.feature_importances_)
         p_xgb = xgb_f.predict_proba(X_va)[:, 1]
 
         hgb_f = HistGradientBoostingClassifier(
-            max_iter=85, max_depth=3, learning_rate=0.04, min_samples_leaf=30, l2_regularization=3.0, random_state=42,
+            max_iter=85, max_depth=hp["max_depth"], learning_rate=0.04, min_samples_leaf=hp["min_leaf"], l2_regularization=hp["reg_lambda"], random_state=42,
         )
         hgb_f.fit(X_tr, y_tr, sample_weight=sw_tr)
         p_hgb = hgb_f.predict_proba(X_va)[:, 1]
 
         rf_f = RandomForestClassifier(
-            n_estimators=100, max_depth=5, min_samples_leaf=30, random_state=42, n_jobs=2,
+            n_estimators=100, max_depth=hp["rf_depth"], min_samples_leaf=hp["min_leaf"], random_state=42, n_jobs=2,
         )
         rf_f.fit(X_tr, y_tr, sample_weight=sw_tr)
         p_rf = rf_f.predict_proba(X_va)[:, 1]
@@ -1299,22 +1566,38 @@ def train_shared_global_horizon_bundle(
         val_tr = val_df.iloc[: int(len(val_df) * 0.5)]
         val_cal = val_df.iloc[int(len(val_df) * 0.5) :]
 
-    # Fit validation-only meta stacker
+    # Fit validation-only meta stacker vs inverse-Brier dynamic weights vs static blend (zero holdout leak)
     stack_cols = ["p_xgb", "p_hgb", "p_rf", "p_lr", "p_nn"]
+    static_w = np.array([0.40, 0.30, 0.15, 0.10, 0.05], dtype=float)
+    inv_brier_w = np.copy(static_w)
+    if len(val_tr) >= 20 and len(np.unique(val_tr["y_true"].values)) > 1:
+        briers_tr = np.array([float(brier_score_loss(val_tr["y_true"].values, np.clip(val_tr[c].values, 0.01, 0.99))) for c in stack_cols])
+        scores_w = np.exp(-180.0 * (briers_tr - np.min(briers_tr)))
+        inv_brier_w = scores_w / max(1e-9, float(np.sum(scores_w)))
+
     meta_stacker = None
     use_stacker = False
+    chosen_blend_w = static_w
     if len(np.unique(val_tr["y_true"].values)) > 1 and len(np.unique(val_cal["y_true"].values)) > 1:
-        ms = LogisticRegression(max_iter=200, random_state=42)
+        ms = LogisticRegression(C=0.4, max_iter=200, random_state=42)
         ms.fit(val_tr[stack_cols].values, val_tr["y_true"].values)
         stack_cal_p = ms.predict_proba(val_cal[stack_cols].values)[:, 1]
-        brier_stack = brier_score_loss(val_cal["y_true"].values, stack_cal_p)
-        brier_blend = brier_score_loss(val_cal["y_true"].values, val_cal["raw_blend"].values)
-        if brier_stack < brier_blend and np.all(ms.coef_[0] >= -0.25):
+        inv_cal_p = np.asarray(val_cal[stack_cols].values @ inv_brier_w, dtype=float)
+        brier_stack = float(brier_score_loss(val_cal["y_true"].values, stack_cal_p))
+        brier_inv = float(brier_score_loss(val_cal["y_true"].values, inv_cal_p))
+        brier_blend = float(brier_score_loss(val_cal["y_true"].values, val_cal["raw_blend"].values))
+
+        if brier_inv < brier_blend:
+            chosen_blend_w = inv_brier_w
+        best_non_stack = min(brier_blend, brier_inv)
+        if brier_stack < best_non_stack and np.all(ms.coef_[0] >= -0.20):
             meta_stacker = ms
             use_stacker = True
 
     val_df["chosen_raw"] = (
-        meta_stacker.predict_proba(val_df[stack_cols].values)[:, 1] if use_stacker and meta_stacker is not None else val_df["raw_blend"].values
+        meta_stacker.predict_proba(val_df[stack_cols].values)[:, 1]
+        if use_stacker and meta_stacker is not None
+        else np.asarray(val_df[stack_cols].values @ chosen_blend_w, dtype=float)
     )
 
     # Validation-only adaptive regime selection (NEVER sees holdout!)
@@ -1381,17 +1664,18 @@ def train_shared_global_horizon_bundle(
     X_pre = pre_df[GLOBAL_STOCK_FEATURES].clip(lower=lq_pre, upper=hq_pre, axis=1).values
     y_pre = pre_df["y_true"].values.astype(int)
     r_pre = pre_df["fwd_ret"].values.astype(float)
-    sw_pre = _compute_exchange_balanced_weights(pre_df["exchange_bucket"].values)
+    sw_pre = _compute_exchange_balanced_weights(pre_df["exchange_bucket"].values, pre_df["date"].values, h_sessions)
+    hp = _horizon_tree_params(h_sessions)
 
     xgb_ho = XGBClassifier(
-        n_estimators=100, max_depth=3, learning_rate=0.04, subsample=0.8, colsample_bytree=0.8,
-        reg_lambda=3.5, min_child_weight=20, eval_metric="logloss", random_state=42, n_jobs=2,
+        n_estimators=100, max_depth=hp["max_depth"], learning_rate=0.04, subsample=0.8, colsample_bytree=hp["colsample"],
+        reg_lambda=hp["reg_lambda"], min_child_weight=hp["min_child_weight"], eval_metric="logloss", random_state=42, n_jobs=2,
     ).fit(X_pre, y_pre, sample_weight=sw_pre)
     hgb_ho = HistGradientBoostingClassifier(
-        max_iter=85, max_depth=3, learning_rate=0.04, min_samples_leaf=30, l2_regularization=3.0, random_state=42,
+        max_iter=85, max_depth=hp["max_depth"], learning_rate=0.04, min_samples_leaf=hp["min_leaf"], l2_regularization=hp["reg_lambda"], random_state=42,
     ).fit(X_pre, y_pre, sample_weight=sw_pre)
     rf_ho = RandomForestClassifier(
-        n_estimators=100, max_depth=5, min_samples_leaf=30, random_state=42, n_jobs=2,
+        n_estimators=100, max_depth=hp["rf_depth"], min_samples_leaf=hp["min_leaf"], random_state=42, n_jobs=2,
     ).fit(X_pre, y_pre, sample_weight=sw_pre)
     sc_ho = StandardScaler()
     lr_ho = LogisticRegression(max_iter=250, random_state=42).fit(sc_ho.fit_transform(X_pre), y_pre, sample_weight=sw_pre)
@@ -1423,7 +1707,7 @@ def train_shared_global_horizon_bundle(
     )
 
     ho_stack_mat = np.column_stack([p_xgb_ho, p_hgb_ho, p_rf_ho, p_lr_ho, p_nn_ho])
-    raw_blend_ho = 0.40 * p_xgb_ho + 0.30 * p_hgb_ho + 0.15 * p_rf_ho + 0.10 * p_lr_ho + 0.05 * p_nn_ho
+    raw_blend_ho = np.asarray(ho_stack_mat @ chosen_blend_w, dtype=float)
     chosen_raw_ho = meta_stacker.predict_proba(ho_stack_mat)[:, 1] if use_stacker and meta_stacker is not None else raw_blend_ho
 
     eval_df = holdout_df[["date", "symbol", "exchange_bucket", "y_true", "fwd_ret", "ret_1d", "ret_21d", "vol_21d"]].copy()
@@ -1717,27 +2001,28 @@ def train_shared_global_horizon_bundle(
     X_all = X_all_raw.clip(lower=lq_full, upper=hq_full, axis=1).values
     y_all = pool_df["y_true"].values.astype(int)
     r_all = pool_df["fwd_ret"].values.astype(float)
-    sw_all = _compute_exchange_balanced_weights(pool_df["exchange_bucket"].values)
+    sw_all = _compute_exchange_balanced_weights(pool_df["exchange_bucket"].values, pool_df["date"].values, h_sessions)
+    hp = _horizon_tree_params(h_sessions)
 
     xgb_prod = XGBClassifier(
-        n_estimators=100, max_depth=3, learning_rate=0.04, subsample=0.8, colsample_bytree=0.8,
-        reg_lambda=3.5, min_child_weight=20, eval_metric="logloss", random_state=42, n_jobs=2,
+        n_estimators=100, max_depth=hp["max_depth"], learning_rate=0.04, subsample=0.8, colsample_bytree=hp["colsample"],
+        reg_lambda=hp["reg_lambda"], min_child_weight=hp["min_child_weight"], eval_metric="logloss", random_state=42, n_jobs=2,
     ).fit(X_all, y_all, sample_weight=sw_all)
     hgb_prod = HistGradientBoostingClassifier(
-        max_iter=85, max_depth=3, learning_rate=0.04, min_samples_leaf=30, l2_regularization=3.0, random_state=42,
+        max_iter=85, max_depth=hp["max_depth"], learning_rate=0.04, min_samples_leaf=hp["min_leaf"], l2_regularization=hp["reg_lambda"], random_state=42,
     ).fit(X_all, y_all, sample_weight=sw_all)
     rf_prod = RandomForestClassifier(
-        n_estimators=100, max_depth=5, min_samples_leaf=30, random_state=42, n_jobs=2,
+        n_estimators=100, max_depth=hp["rf_depth"], min_samples_leaf=hp["min_leaf"], random_state=42, n_jobs=2,
     ).fit(X_all, y_all, sample_weight=sw_all)
     sc_prod = StandardScaler()
     lr_prod = LogisticRegression(max_iter=250, random_state=42).fit(sc_prod.fit_transform(X_all), y_all, sample_weight=sw_all)
     _, nn_prod_tuple = _fit_predict_pytorch_nn(X_all, y_all, X_all[:10], seed=42)
     reg_prod = HistGradientBoostingRegressor(
-        loss="quantile", quantile=0.50, max_iter=85, max_depth=3, learning_rate=0.04, min_samples_leaf=30, random_state=42,
+        loss="quantile", quantile=0.50, max_iter=85, max_depth=hp["max_depth"], learning_rate=0.04, min_samples_leaf=hp["min_leaf"], random_state=42,
     ).fit(X_all, r_all)
 
     bundle = {
-        "model_version": f"global-shared-v2-{h_code}",
+        "model_version": f"global-shared-v2.2-{h_code}",
         "horizon_code": h_code,
         "horizon_sessions": h_sessions,
         "universe_hash": u_hash,
@@ -1761,6 +2046,7 @@ def train_shared_global_horizon_bundle(
         "reg": reg_prod,
         "meta_stacker": meta_stacker if use_stacker else None,
         "use_stacker": use_stacker,
+        "blend_weights": [round(float(w_i), 4) for w_i in chosen_blend_w],
         "clip_low": lq_full,
         "clip_high": hq_full,
         # Embargoed calibrators (never touched holdout!)
@@ -1796,6 +2082,12 @@ def train_shared_global_horizon_bundle(
         },
         "trained_at_utc": datetime.now(timezone.utc).isoformat(),
     }
+    if persist_to_disk and panel_obj.get("universe_manifest", {}).get("history_expansion") != "fixture":
+        try:
+            art_path = save_global_equity_bundle_to_disk(bundle)
+            bundle["artifact_path"] = str(art_path)
+        except Exception as exc:
+            logger.warning("Could not persist global equity bundle for %s: %s", h_code, exc)
     _GLOBAL_HORIZON_BUNDLES[cache_key] = bundle
     return bundle
 
@@ -1804,6 +2096,7 @@ def predict_global_equity(
     raw_query: str,
     horizons: List[str] | None = None,
     force_retrain: bool = False,
+    db: Any = None,
 ) -> Dict[str, Any]:
     target_horizons = [
         h.upper().strip() for h in (horizons or ["1D", "5D", "1M", "3M"])
@@ -1818,7 +2111,7 @@ def predict_global_equity(
     is_equity_eligible = spec.asset_class == "equity" and not is_etf_symbol(spec.canonical_symbol)
     is_real_data = snap.integrity_passed and snap.data_source != "synthetic_fallback" and not df.empty
 
-    panel = _get_or_build_shared_panel(force_refresh=force_retrain)
+    panel = _get_or_build_shared_panel(force_refresh=force_retrain, db=db)
     cross_asset = panel["cross_asset"]
     breadth_ref = panel.get("breadth_ref", {})
 
@@ -1884,24 +2177,25 @@ def predict_global_equity(
     hist_max_dd = float(np.min((close.values - running_max) / np.maximum(running_max, 1e-8)) * 100.0)
 
     if spec.canonical_symbol in panel["stocks"]:
-        feats = panel["stocks"][spec.canonical_symbol]["feats"]
+        st_entry = panel["stocks"][spec.canonical_symbol]
+        feats = st_entry["feats"]
+        regime_info = st_entry.get("regime_info") or {"label": "Uncertain / Insufficient Regime History", "confidence": 0.5}
     else:
         feats = build_stock_specific_features(df_clean, spec, cross_asset=cross_asset)
         b_df = breadth_ref.get(exchange_bucket)
         if b_df is not None and not b_df.empty:
             feats["ex_breadth_above_sma20"] = b_df["b20"].reindex(feats.index).ffill(limit=5).fillna(0.5)
             feats["ex_breadth_above_sma50"] = b_df["b50"].reindex(feats.index).ffill(limit=5).fillna(0.5)
+        regime_info = {"label": "Uncertain / Insufficient Regime History", "confidence": 0.5}
+        try:
+            reg_cols = feats[["ret_5d", "ret_21d", "vol_21d", "parkinson_vol_10d"]].dropna()
+            if len(reg_cols) >= 90:
+                det = MarketRegimeDetector(n_states=3).fit(reg_cols.iloc[:-20] if len(reg_cols) > 120 else reg_cols)
+                regime_info = det.describe_latest(reg_cols.iloc[-20:] if len(reg_cols) > 120 else reg_cols)
+        except Exception:
+            pass
 
     valid_feats = feats[GLOBAL_STOCK_FEATURES].dropna()
-
-    regime_info = {"label": "Uncertain / Insufficient Regime History", "confidence": 0.5}
-    try:
-        reg_cols = feats[["ret_5d", "ret_21d", "vol_21d", "parkinson_vol_10d"]].dropna()
-        if len(reg_cols) >= 90:
-            det = MarketRegimeDetector(n_states=3).fit(reg_cols.iloc[:-20] if len(reg_cols) > 120 else reg_cols)
-            regime_info = det.describe_latest(reg_cols.iloc[-20:] if len(reg_cols) > 120 else reg_cols)
-    except Exception:
-        pass
 
     cutoff_utc = adapter_cutoff_utc(df_clean.index[-1], spec)
     log_rets = np.log(close / close.shift(1)).dropna().values
@@ -1936,7 +2230,8 @@ def predict_global_equity(
         p_lr = float(bundle["lr"].predict_proba(bundle["scaler"].transform(cur_X))[0, 1])
         p_nn = float(_predict_pytorch_nn(bundle["nn_tuple"], cur_X)[0])
 
-        raw_blend = float(0.40 * p_xgb + 0.30 * p_hgb + 0.15 * p_rf + 0.10 * p_lr + 0.05 * p_nn)
+        bw = np.asarray(bundle.get("blend_weights") or [0.40, 0.30, 0.15, 0.10, 0.05], dtype=float)
+        raw_blend = float(np.dot(bw, np.array([p_xgb, p_hgb, p_rf, p_lr, p_nn], dtype=float)))
         if bundle["use_stacker"] and bundle["meta_stacker"] is not None:
             raw_prob = float(bundle["meta_stacker"].predict_proba(np.array([[p_xgb, p_hgb, p_rf, p_lr, p_nn]]))[0, 1])
         else:
@@ -2058,12 +2353,62 @@ def predict_global_equity(
     }
 
 
+def get_cached_or_disk_global_equity_signal(
+    raw_query: str,
+    horizons: List[str] | None = None,
+    db: Any = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Fast non-blocking production lookup: returns Global Shared Equity predictions ONLY when a matching
+    bundle is already loaded in RAM or persisted on disk (promoted production pointer), never triggering
+    an expensive cold retrain during single-ticker /predictions/{ticker} or analyst calls.
+    """
+    target_h = [h.upper().strip() for h in (horizons or ["1D", "5D", "1M"]) if h.upper().strip() in ASSET_CLASS_HORIZONS]
+    if not target_h:
+        target_h = ["1D", "5D", "1M"]
+
+    if not _GLOBAL_HORIZON_BUNDLES:
+        load_production_global_equity_bundles()
+
+    ptr = get_active_production_pointer()
+    available_horizons: List[str] = []
+    for hc in target_h:
+        has_ram = any(k[1] == hc for k in _GLOBAL_HORIZON_BUNDLES.keys())
+        has_ptr = ptr is not None and get_global_artifact_path(str(ptr.get("universe_hash", "")), hc).exists()
+        if has_ram or has_ptr:
+            available_horizons.append(hc)
+    if not available_horizons:
+        return None
+
+    try:
+        res = predict_global_equity(raw_query, horizons=available_horizons, force_retrain=False, db=db)
+        if not res.get("provenance", {}).get("forecast_ready"):
+            return None
+        ptr_after = get_active_production_pointer()
+        res["active_production_snapshot"] = (
+            {
+                "snapshot_id": ptr_after.get("snapshot_id"),
+                "model_version": ptr_after.get("model_version"),
+                "universe_hash": ptr_after.get("universe_hash"),
+                "promoted_at_utc": ptr_after.get("promoted_at_utc"),
+            }
+            if ptr_after
+            else None
+        )
+        return res
+    except Exception as exc:
+        logger.debug("Non-blocking global equity lookup skipped for %s: %s", raw_query, exc)
+        return None
+
+
+@_synchronized_engine
 def get_global_equity_benchmarks(
     horizons: List[str] | None = None,
     force_retrain: bool = False,
+    db: Any = None,
 ) -> Dict[str, Any]:
     """
-    Milestone 12 Audited Benchmarks:
+    Milestone 12-14 Audited Benchmarks:
     - Reports untouched final chronological holdout results strictly per horizon (never inflated by stacking across horizons!).
     - Also computes an aligned common holdout date window across horizons and deduplicates unique (symbol, date) counts.
     """
@@ -2071,7 +2416,10 @@ def get_global_equity_benchmarks(
         h.upper().strip() for h in (horizons or ["1D", "5D", "1M", "3M"])
         if h.upper().strip() in ASSET_CLASS_HORIZONS
     ]
-    panel = _get_or_build_shared_panel(force_refresh=force_retrain)
+    panel = _get_or_build_shared_panel(force_refresh=force_retrain, db=db)
+    bm_key = (str(panel["universe_hash"]), tuple(target_horizons))
+    if not force_retrain and bm_key in _BENCHMARK_RESPONSE_CACHE:
+        return _BENCHMARK_RESPONSE_CACHE[bm_key]
 
     by_horizon: Dict[str, Any] = {}
     bundles: Dict[str, Dict[str, Any]] = {}
@@ -2141,7 +2489,7 @@ def get_global_equity_benchmarks(
     primary_overall = by_horizon[primary_h]["overall"] if primary_h else {"count": 0, "directional_accuracy_pct": None}
     primary_by_ex = by_horizon[primary_h]["by_exchange"] if primary_h else {}
 
-    return {
+    out_bm = {
         "architecture": "global_shared_multi_stock_pool_v2",
         "target_directional_accuracy_pct": TARGET_RESEARCH_ACCURACY_PCT,
         "universe_hash": panel["universe_hash"],
@@ -2174,3 +2522,58 @@ def get_global_equity_benchmarks(
         ],
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
     }
+    _BENCHMARK_RESPONSE_CACHE[bm_key] = out_bm
+    return out_bm
+
+
+def explain_global_equity_locally(
+    symbol: str,
+    user_question: Optional[str] = None,
+    horizons: List[str] | None = None,
+    model_name: Optional[str] = None,
+    ollama_url: Optional[str] = None,
+    db: Any = None,
+) -> Dict[str, Any]:
+    """
+    Direct module-level bridge connecting the Shared Global Equity Production Engine and PIT Intelligence
+    with the local Ollama LLM (including numeric claim verification and deterministic offline fallback).
+    """
+    from app.ml.llama_analyst import analyze_global_equity_with_local_llm
+    from app.ml.pit_intelligence import get_symbol_data_intelligence_report
+
+    h_list = horizons or ["1D", "5D", "1M", "3M"]
+    forecast_res = get_cached_or_disk_global_equity_signal(symbol, horizons=h_list, db=db)
+    if forecast_res is None:
+        forecast_res = predict_global_equity(symbol, horizons=h_list, db=db)
+    canon_sym = forecast_res.get("instrument", {}).get("symbol", symbol.upper().strip())
+
+    pit_report = None
+    own_db = False
+    pit_db = db if db is not None else _load_optional_db_session()
+    if db is None and pit_db is not None:
+        own_db = True
+    try:
+        if pit_db is not None:
+            pit_report = get_symbol_data_intelligence_report(pit_db, symbol=canon_sym)
+    finally:
+        if own_db and pit_db is not None:
+            try:
+                pit_db.close()
+            except Exception:
+                pass
+
+    bm = None
+    try:
+        bm = get_global_equity_benchmarks(horizons=h_list, force_retrain=False, db=db)
+    except Exception:
+        bm = None
+
+    return analyze_global_equity_with_local_llm(
+        symbol=canon_sym,
+        forecast_payload=forecast_res,
+        data_intel=pit_report,
+        benchmarks=bm,
+        user_question=user_question,
+        model_name=model_name,
+        ollama_url=ollama_url,
+    )
