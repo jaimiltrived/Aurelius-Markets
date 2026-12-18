@@ -158,3 +158,123 @@ def detect_order_blocks(df: pd.DataFrame, lookback: int = 90) -> Dict[str, Any]:
         "ob_bias": ob_bias,
     }
 
+
+def _score_single_equity(item: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    sym = item["ticker"]
+    try:
+        df, _, snap = fetch_market_data_with_meta(sym, period="5y", force_refresh=False)
+        if df is None or df.empty or len(df) < 25 or not snap.integrity_passed or snap.data_source == "synthetic_fallback":
+            return None
+
+        close = df["Close"].astype(float)
+        open_p = df["Open"].astype(float)
+        vol = df["Volume"].astype(float)
+        atr = _compute_atr14(df)
+
+        c_now = float(close.iloc[-1])
+        c_prev = float(close.iloc[-2])
+        o_now = float(open_p.iloc[-1])
+        atr_now = max(float(atr.iloc[-1]), c_now * 0.004, 1e-6)
+
+        chg_1d = ((c_now / max(1e-6, c_prev)) - 1.0) * 100.0
+        prev_chg_1d = ((c_prev / max(1e-6, float(close.iloc[-3]))) - 1.0) * 100.0 if len(close) >= 3 else 0.0
+
+        # Clean one-directional intraday drive relative to ATR + volume acceleration
+        body_drive = (c_now - o_now) / atr_now
+        vol_now = float(vol.iloc[-1])
+        avg_vol_20 = float(vol.rolling(20).mean().iloc[-1])
+        vol_spike = (vol_now / avg_vol_20) if avg_vol_20 > 0 else 1.0
+
+        strength_score = (chg_1d * 1.35) + (body_drive * 1.25) + (np.sign(chg_1d) * max(0.0, vol_spike - 1.0) * 1.1)
+
+        prev_body_drive = (c_prev - float(open_p.iloc[-2])) / max(float(atr.iloc[-2]), c_prev * 0.004, 1e-6)
+        prev_strength = (prev_chg_1d * 1.35) + (prev_body_drive * 1.25)
+
+        ob_info = detect_order_blocks(df, lookback=90)
+        ccy_code, ccy_sym = infer_currency(sym)
+
+        active_ob = ob_info["active_bullish_ob"] if strength_score >= 0 else ob_info["active_bearish_ob"]
+        if active_ob is None:
+            active_ob = ob_info["active_bullish_ob"] or ob_info["active_bearish_ob"]
+
+        prev_h = float(df["High"].astype(float).iloc[-2])
+        prev_l = float(df["Low"].astype(float).iloc[-2])
+        pp = (prev_h + prev_l + c_prev) / 3.0
+        r1 = round(2.0 * pp - prev_l, 2)
+        s1 = round(2.0 * pp - prev_h, 2)
+        r2 = round(pp + (prev_h - prev_l), 2)
+        s2 = round(pp - (prev_h - prev_l), 2)
+        r3 = round(prev_h + 2.0 * (pp - prev_l), 2)
+        s3 = round(prev_l - 2.0 * (prev_h - pp), 2)
+
+        ema20 = float(close.ewm(span=20, adjust=False).mean().iloc[-1])
+        typical_20 = (
+            df["High"].astype(float).tail(20)
+            + df["Low"].astype(float).tail(20)
+            + close.tail(20)
+        ) / 3.0
+        vol_20 = vol.tail(20).clip(lower=0.0)
+        vol_20_sum = float(vol_20.sum())
+        vwap_20 = float((typical_20 * vol_20).sum() / vol_20_sum) if vol_20_sum > 0 else ema20
+
+        inv_p = active_ob["invalidation_price"] if active_ob else round(s1, 2)
+        risk_pct = round(abs((c_now - inv_p) / max(1e-6, c_now)) * 100.0, 2)
+        is_bull_side = strength_score >= 0
+        if is_bull_side:
+            buildup_tag = "LONG BUILD-UP" if (chg_1d >= 0 and vol_spike >= 1.05) else "DEMAND BUILD-UP"
+        else:
+            buildup_tag = "SHORT BUILD-UP" if (chg_1d < 0 and vol_spike >= 1.05) else "SUPPLY BUILD-UP"
+
+        disp_bonus = float(active_ob["displacement_atr"]) * 8.0 if active_ob else 0.0
+        conviction_pct = int(np.clip(round(32.0 + abs(strength_score) * 7.5 + max(0.0, vol_spike - 1.0) * 14.0 + disp_bonus), 18, 99))
+        ob_label = (
+            "INSIDE DEMAND OB"
+            if ob_info["ob_bias"] == "INSIDE_BULLISH_OB"
+            else "INSIDE SUPPLY OB"
+            if ob_info["ob_bias"] == "INSIDE_BEARISH_OB"
+            else ob_info["ob_bias"].replace("_", " ")
+        )
+        rule_label = f"{buildup_tag} · {ob_label}"
+
+        spark = [round(float(x), 2) for x in close.tail(28).values]
+        v_tail = vol.tail(12).values / max(1.0, avg_vol_20)
+        vol_bars = [round(float(np.clip(v / 2.2, 0.14, 1.0)), 2) for v in v_tail]
+
+        return {
+            "ticker": sym,
+            "name": item["name"],
+            "sector": item.get("sector", "Equities"),
+            "category": item.get("category", "Equity"),
+            "exchange": infer_exchange(sym),
+            "currency_code": ccy_code,
+            "currency_symbol": ccy_sym,
+            "last_close": round(c_now, 2),
+            "change_1d_pct": round(chg_1d, 2),
+            "volume_spike_ratio": round(vol_spike, 2),
+            "strength_score": round(float(strength_score), 2),
+            "prev_strength_score": round(float(prev_strength), 2),
+            "ob_bias": ob_info["ob_bias"],
+            "buildup_tag": buildup_tag,
+            "rule_label": rule_label,
+            "conviction_pct": conviction_pct,
+            "active_ob_type": active_ob["type"] if active_ob else "NONE",
+            "active_ob_low": active_ob["zone_low"] if active_ob else None,
+            "active_ob_high": active_ob["zone_high"] if active_ob else None,
+            "invalidation_price": active_ob["invalidation_price"] if active_ob else None,
+            "risk_reward": active_ob["risk_reward"] if active_ob else None,
+            "displacement_atr": active_ob["displacement_atr"] if active_ob else None,
+            "inside_ob": bool(active_ob.get("inside_zone")) if active_ob else False,
+            "bsl_level": ob_info["bsl_level"],
+            "ssl_level": ob_info["ssl_level"],
+            "s1": s1,
+            "s2": s2,
+            "s3": s3,
+            "r1": r1,
+            "r2": r2,
+            "r3": r3,
+            "ema20": round(ema20, 2),
+            "vwap_20": round(vwap_20, 2),
+            "risk_pct": risk_pct,
+            "sparkline": spark,
+            "vol_bars": vol_bars,
+            "as_of_date": pd.Timestamp(df.index[-1]).strftime("%Y-%m-%d"),
