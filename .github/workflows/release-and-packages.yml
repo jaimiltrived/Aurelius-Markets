@@ -55,13 +55,13 @@ jobs:
           cat << EOF > release_notes.md
           ## Aurelius Markets ${TAG_NAME}
 
-          Institutional Equity Research, Probabilistic Forecasting & Autonomous MLOps Terminal covering **Indian NSE/BSE (`₹`)** and **Global/US (`$`)** markets.
+          Institutional Quantitative Intelligence, Multi-Asset Forecasting (`global-shared-v2.2`), Financial Digital Twin, Local LLM Analyst & Autonomous MLOps Platform covering **Indian NSE/BSE (`₹`)** and **Global/US (`$`)** markets.
 
-          ### Highlights
-          - **India (`₹`) & Global (`$`) Market Coverage**: Live-trained Champion ensembles across 17 Indian equities/indices (`RELIANCE.NS`, `TCS.NS`, `HDFCBANK.NS`, `INFY.NS`, `BEL.NS`, `HAL.NS`, `^NSEI`, `^BSESN`, `^NSEBANK`, `^CNXIT`, etc.) and US benchmarks (`SPY`, `QQQ`, `NVDA`, `AAPL`, `TSLA`, `^GSPC`, `^IXIC`).
-          - **Smart Search & Arbitrarily Listed Stocks**: India-first disambiguation (`normalize_ticker_input`) and adaptive walk-forward splits for short-history listings (`>= 60` bars).
-          - **Forecasting, Risk & Research**: Variance-preserving logit Platt / Isotonic calibration, quantile `High / Low / Median` projections, Floor Pivot & Risk/Reward ratio, Tomorrow Position Sizing & Risk Desk, Head-to-Head `Base-100` Asset Comparator, Market Pulse ticker strip, and one-click Markdown Research Memo export.
-          - **Multimodal & MLOps**: Ollama `llama3.2-vision` graph analyst (with quantitative fallback), Champion/Challenger governance, PSI/KS drift telemetry, and batch T+1 outcome settlement.
+          ### Highlights in ${TAG_NAME}
+          - **Autonomous Self-Training & Gated Governance Daemon (`autonomous_trainer.py`)**: Background loop (`12s` warmup, configurable cadence) that auto-settles matured audit/universal predictions, self-heals drifted core watchlist Champions, trains shared Global Equity pools, gates promotions chronologically (`AUTONOMOUS_PROMOTE`), and exposes live UI/REST controls.
+          - **Accuracy & Calibration Upgrade (`global-shared-v2.2`)**: Adds 4 causal alpha features (`bench_ret_5d`, `bench_ret_21d`, rolling 21D CAPM `beta_21d`, `idio_rev_5d_z`), causal recency-decay sample weighting, overlap-scaled tree regularization across `1D`/`5D`/`1M`/`3M`, and validation-selected inverse-Brier stacking.
+          - **Production Disk Snapshots & Local Ollama LLM Bridge**: Serializes Global Equity bundles to `production_pointer.json`, hydrates models into memory at FastAPI startup, links Global Equity signals into `/api/v1/predictions/{ticker}` and Evidence AI Analyst (`[E7]`), and pairs `llama3.2-vision` with strict numeric hallucination blocking.
+          - **Speed, Parallelism & Auto-Settled Audit Trail**: TTL + RAM caches (`data_pipeline.py`, `models.py`, `universal_forecast.py`, `screener.py`), `ThreadPoolExecutor` parallel panel ingestion & `/models/overview`, automatic `T+1` settlement, and UTC-safe cutoff rendering in `AuditTrailTable.tsx`.
           EOF
 
           if gh release view "${TAG_NAME}" >/dev/null 2>&1; then

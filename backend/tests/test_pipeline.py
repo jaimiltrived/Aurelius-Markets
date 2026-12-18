@@ -1130,7 +1130,7 @@ def test_milestone6_ai_analyst_evidence_persistence_and_rbac(monkeypatch, tmp_pa
         assert len(q1["historical_facts"]) >= 3
         assert len(q1["model_forecasts"]) >= 3
         assert len(q1["simulations"]) >= 3
-        assert len(q1["evidence_citations"]) == 6
+        assert len(q1["evidence_citations"]) >= 6
         assert all(c["dataset_hash"] and c["data_cutoff_utc"] for c in q1["evidence_citations"])
 
         # Follow-up with mocked hallucinating LLM -> verifier catches & blocks fabricated numbers
@@ -1256,7 +1256,7 @@ def test_milestone6_deep_stored_records_and_edge_cases():
 
             stored_ev = json.loads(turn_row.evidence_bundle_json)
             assert stored_ev["dataset_hash"] == fx_res["dataset_hash"]
-            assert len(stored_ev["citations"]) == 6
+            assert len(stored_ev["citations"]) >= 6
             assert all(c["dataset_hash"] == fx_res["dataset_hash"] for c in stored_ev["citations"])
             if fx_res["evidence_status"] == "STALE_CACHE_WARNING":
                 assert stored_ev["citations"][0]["is_stale"] is True
@@ -1895,6 +1895,99 @@ def test_global_equity_shared_pool_causality_calibration_and_segmented_eval():
         assert r_ret.status_code == 200
         ret_data = r_ret.json()
         assert "snapshot_id" in ret_data
+        assert ret_data["active_production"]["persisted_artifacts_ready"] is True
+
+        # Verify production disk reload & primary /predictions/{ticker} linking
+        from app.core.database import SessionLocal
+        from app.ml.global_equity_engine import _GLOBAL_HORIZON_BUNDLES, load_production_global_equity_bundles
+        from app.models.db_models import ModelRegistryEntry
+
+        _GLOBAL_HORIZON_BUNDLES.clear()
+        reloaded = load_production_global_equity_bundles()
+        assert reloaded["loaded"] >= 2
+        assert reloaded["active_snapshot_id"] == ret_data["snapshot_id"]
+        db_chk = SessionLocal()
+        try:
+            assert (
+                db_chk.query(ModelRegistryEntry)
+                .filter(ModelRegistryEntry.ticker == "GLOBAL_EQUITY_1D", ModelRegistryEntry.stage == "CHAMPION")
+                .first()
+                is not None
+            )
+        finally:
+            db_chk.close()
+        r_pred_linked = client.get("/api/v1/predictions/RELIANCE.NS")
+        assert r_pred_linked.status_code == 200
+        ge_ctx = r_pred_linked.json().get("global_equity_context")
+        assert ge_ctx is not None
+        assert ge_ctx["active_production_snapshot"]["snapshot_id"] == ret_data["snapshot_id"]
+        assert len(ge_ctx["horizons"]) >= 1
+
+        # Verify Local LLM (Ollama) Global Equity bridge: offline fallback + connected numeric guardrail
+        r_llm_fb = client.post(
+            "/api/v1/universal/global-equity/explain/RELIANCE.NS",
+            json={"question": "Summarize 1D outlook and risk", "horizons": "1D,5D", "ollama_url": "http://127.0.0.1:59999"},
+        )
+        assert r_llm_fb.status_code == 200
+        llm_fb_j = r_llm_fb.json()
+        assert llm_fb_j["symbol"] == "RELIANCE.NS"
+        assert llm_fb_j["all_numeric_claims_grounded"] is True
+        assert "Shared Global Equity Production Context" in llm_fb_j["analysis_markdown"]
+
+        from app.ml import llama_analyst as llama_mod
+
+        class _MockLLMResp:
+            def __init__(self, status_code, payload):
+                self.status_code = status_code
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        class _MockLLMClient:
+            def __init__(self, bad_num=False, **_kwargs):
+                self.bad_num = bad_num
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def get(self, url, **_kw):
+                return _MockLLMResp(200, {"models": [{"name": "llama3.2:latest"}]})
+
+            def post(self, url, **_kw):
+                msg = (
+                    "RELIANCE.NS is guaranteed to gain 99999.42% tomorrow."
+                    if self.bad_num
+                    else "RELIANCE.NS 1D outlook is evaluated with real cached market data only."
+                )
+                return _MockLLMResp(200, {"message": {"content": msg}})
+
+        orig_client = llama_mod.httpx.Client
+        try:
+            llama_mod.httpx.Client = lambda **kw: _MockLLMClient(bad_num=False, **kw)
+            r_llm_ok = client.post(
+                "/api/v1/universal/global-equity/explain/RELIANCE.NS",
+                json={"question": "Explain 1D forecast", "horizons": "1D"},
+            )
+            assert r_llm_ok.status_code == 200
+            assert r_llm_ok.json()["mode"] == "LOCAL_LLAMA_GLOBAL_EQUITY_STUDY"
+            assert r_llm_ok.json()["ollama_connected"] is True
+            assert r_llm_ok.json()["all_numeric_claims_grounded"] is True
+
+            llama_mod.httpx.Client = lambda **kw: _MockLLMClient(bad_num=True, **kw)
+            r_llm_blk = client.post(
+                "/api/v1/universal/global-equity/explain/RELIANCE.NS",
+                json={"question": "Explain 1D forecast", "horizons": "1D"},
+            )
+            assert r_llm_blk.status_code == 200
+            assert r_llm_blk.json()["mode"] == "LOCAL_LLAMA_BLOCKED_UNVERIFIED_NUMBERS"
+            assert r_llm_blk.json()["all_numeric_claims_grounded"] is False
+            assert len(r_llm_blk.json()["unverified_claims_blocked"]) >= 1
+        finally:
+            llama_mod.httpx.Client = orig_client
 
         r_mon = client.get("/api/v1/universal/global-equity/monitoring")
         assert r_mon.status_code == 200
@@ -1902,6 +1995,7 @@ def test_global_equity_shared_pool_causality_calibration_and_segmented_eval():
         assert mon["live_predictions_count"] >= 1
         assert len(mon["snapshots"]) >= 1
         assert mon["snapshots"][0]["snapshot_id"] == ret_data["snapshot_id"]
+        assert mon["active_production"]["snapshot_id"] == ret_data["snapshot_id"]
 
         # 6. Milestone 13 checks: Dual-window replication, regime gating, selective coverage, reliability bins, PIT alt filter, & rollback RBAC
         from datetime import datetime, timezone
@@ -2150,4 +2244,37 @@ def test_milestone14_bootstrap_pit_intelligence_ablation_and_3m_holdout(tmp_path
         app.dependency_overrides.clear()
         db.close()
         eng.dispose()
+
+
+def test_autonomous_coordinator_rbac_and_config():
+    """Verify autonomous self-training endpoints, RBAC, and config state updates cleanly."""
+    from fastapi.testclient import TestClient
+    from app.core.config import settings
+    from app.ml.autonomous_trainer import autonomous_coordinator
+
+    op_h = {"X-API-Key": settings.API_ADMIN_KEY, "X-Role": "mlops_operator"}
+    viewer_h = {"X-API-Key": settings.API_ADMIN_KEY, "X-Role": "viewer"}
+
+    client = TestClient(app)
+    r_st = client.get("/api/v1/universal/global-equity/autonomous/status")
+    assert r_st.status_code == 200
+    st = r_st.json()
+    assert "enabled" in st and "cycles_completed" in st
+
+    # Mutation endpoints enforce RBAC
+    assert client.post("/api/v1/universal/global-equity/autonomous/trigger").status_code == 401
+    assert client.post("/api/v1/universal/global-equity/autonomous/config", json={"enabled": False}, headers=viewer_h).status_code == 403
+
+    r_cfg = client.post(
+        "/api/v1/universal/global-equity/autonomous/config",
+        json={"enabled": False, "interval_minutes": 120},
+        headers=op_h,
+    )
+    assert r_cfg.status_code == 200
+    assert r_cfg.json()["enabled"] is False
+    assert r_cfg.json()["interval_minutes"] == 120
+
+    # Restore default enabled=True
+    autonomous_coordinator.set_config(enabled=True, interval_minutes=180)
+
 
