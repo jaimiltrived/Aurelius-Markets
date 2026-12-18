@@ -318,3 +318,203 @@ export const OrderBlockTerminal: React.FC<Props> = ({
         const textMatch =
           r.ticker.toUpperCase().includes(qNorm) ||
           r.name.toUpperCase().includes(qNorm) ||
+          r.sector.toUpperCase().includes(qNorm);
+        if (!textMatch) return false;
+      }
+      if (signalMode === 'INSIDE_OB') return Boolean(r.inside_ob);
+      if (signalMode === 'HIGH_RR') return (r.risk_reward ?? 0) >= 1.5;
+      return true;
+    },
+    [qNorm, signalMode]
+  );
+
+  const bullRows = useMemo(
+    () => (board?.bullish_board || []).filter(matchesFilter),
+    [board?.bullish_board, matchesFilter]
+  );
+
+  const bearRows = useMemo(
+    () => (board?.bearish_board || []).filter(matchesFilter),
+    [board?.bearish_board, matchesFilter]
+  );
+
+  const allVisibleNodes = useMemo(() => [...bullRows, ...bearRows], [bullRows, bearRows]);
+
+  const nodeByTicker = useMemo(() => {
+    const map = new Map<string, OrderBlockBoardRow>();
+    allVisibleNodes.forEach((r) => map.set(r.ticker, r));
+    return map;
+  }, [allVisibleNodes]);
+
+  const featuredBull = useMemo(() => bullRows.slice(0, 3), [bullRows]);
+  const featuredBear = useMemo(() => bearRows.slice(0, 3), [bearRows]);
+  const matrixBullSecondary = useMemo(() => bullRows.slice(3), [bullRows]);
+  const matrixBearSecondary = useMemo(() => bearRows.slice(3), [bearRows]);
+
+  const tracedTicker = hoveredTicker || inspectedTicker;
+  const tracedNode = tracedTicker ? nodeByTicker.get(tracedTicker) ?? null : null;
+  const tracedSector = hoveredSector || tracedNode?.sector || null;
+  const hasActiveTrace = Boolean(tracedTicker || hoveredSector);
+
+  const inspectedNode = inspectedTicker ? nodeByTicker.get(inspectedTicker) ?? null : null;
+
+  const handleStepNode = useCallback(
+    (direction: -1 | 1) => {
+      if (!allVisibleNodes.length) return;
+      const curIdx = inspectedTicker
+        ? allVisibleNodes.findIndex((r) => r.ticker === inspectedTicker)
+        : 0;
+      const safeIdx = curIdx < 0 ? 0 : curIdx;
+      const nextIdx = (safeIdx + direction + allVisibleNodes.length) % allVisibleNodes.length;
+      inspectNode(allVisibleNodes[nextIdx].ticker, false);
+    },
+    [allVisibleNodes, inspectedTicker, inspectNode]
+  );
+
+  const recomputeFlowGeometry = useCallback(() => {
+    const root = canvasRef.current;
+    if (!root) return;
+    const rootRect = root.getBoundingClientRect();
+    if (rootRect.width < 10 || rootRect.height < 10) return;
+
+    const rel = (el: HTMLElement | null) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return {
+        left: r.left - rootRect.left,
+        right: r.right - rootRect.left,
+        top: r.top - rootRect.top,
+        bottom: r.bottom - rootRect.top,
+        cx: r.left - rootRect.left + r.width / 2,
+        cy: r.top - rootRect.top + r.height / 2,
+        w: r.width,
+        h: r.height,
+      };
+    };
+
+    const bullGate = rel(bullGateRef.current);
+    const bearGate = rel(bearGateRef.current);
+    const origin = rel(originRef.current);
+    const matDiv = rel(matrixDividerRef.current);
+
+    if (!bullGate || !bearGate) {
+      setCanvasSize({ w: rootRect.width, h: rootRect.height });
+      setFlowPaths([]);
+      setAmbientStrands([]);
+      setRasterLines([]);
+      setGateGeo(null);
+      return;
+    }
+
+    const originX = origin ? origin.cx : Math.max(24, bullGate.left - 240);
+    const midY = (bullGate.bottom + bearGate.top) / 2;
+    const originY = origin ? origin.cy : midY;
+    const spineX = bullGate.left;
+    const spanX = Math.max(90, spineX - originX);
+
+    // Sparkle star particles inside the top & bottom Collector Boxes
+    const sparkles: Array<{ x: number; y: number; color: string; r: number }> = [];
+    for (let i = 0; i < 12; i++) {
+      sparkles.push({
+        x: bullGate.left + 5 + ((i * 17) % Math.max(8, bullGate.w - 10)),
+        y: bullGate.top + 6 + ((i * 23) % Math.max(10, bullGate.h - 12)),
+        color: i % 3 === 0 ? '#ffffff' : '#6ee7b7',
+        r: i % 3 === 0 ? 1.3 : 0.9,
+      });
+      sparkles.push({
+        x: bearGate.left + 5 + ((i * 19) % Math.max(8, bearGate.w - 10)),
+        y: bearGate.top + 6 + ((i * 29) % Math.max(10, bearGate.h - 12)),
+        color: i % 3 === 0 ? '#ffffff' : '#fda4af',
+        r: i % 3 === 0 ? 1.3 : 0.9,
+      });
+    }
+
+    setGateGeo({
+      originX,
+      originY,
+      spineX,
+      bullGateLeft: bullGate.left,
+      bullGateRight: bullGate.right,
+      bullGateTop: bullGate.top,
+      bullGateBot: bullGate.bottom,
+      bearGateLeft: bearGate.left,
+      bearGateRight: bearGate.right,
+      bearGateTop: bearGate.top,
+      bearGateBot: bearGate.bottom,
+      midY,
+      matrixLeft: matDiv ? matDiv.left : bullGate.right + 44,
+      matrixSplitY: matDiv ? matDiv.cy : midY,
+      sparkles,
+    });
+
+    // 1. Dense Stippled Scanline Matrix + Glowing Electric Blue Bands + Concave Crescent Lens (like media_1797587532790_e4d4789a.jpg)
+    const rasters: RasterLine[] = [];
+
+    // Upper Bullish stippled scanline dome (~56 fine rows)
+    const bullRowsCnt = 56;
+    for (let i = 0; i < bullRowsCnt; i++) {
+      const frac = i / (bullRowsCnt - 1);
+      const y = bullGate.top + 3 + frac * Math.max(24, originY - bullGate.top - 6);
+      // Bell-dome taper: short near top, longest near originY
+      const widthFrac = Math.sin(Math.pow(frac, 0.78) * (Math.PI * 0.5)) * 0.96;
+      const xStart = Math.max(originX + 4, spineX - widthFrac * spanX);
+      const isBlue1 = i === 24;
+      const isBlue2 = i === 38;
+      if (isBlue1 || isBlue2) {
+        rasters.push({
+          id: `rb-blue-${i}`,
+          x1: Math.max(originX, spineX - spanX * (isBlue1 ? 0.88 : 0.94)),
+          x2: spineX,
+          y,
+          color: '#38bdf8',
+          opacity: 0.72,
+          width: 1.8,
+          glowBlue: true,
+        });
+      } else {
+        // Multi-segment stipple intensity: brighter near spine, fainter stipple left
+        const midSplit = xStart + (spineX - xStart) * 0.45;
+        rasters.push({
+          id: `rb-a-${i}`,
+          x1: xStart,
+          x2: midSplit,
+          y,
+          color: '#10b981',
+          opacity: 0.14 + frac * 0.16,
+          width: 0.9,
+          dash: i % 2 === 0 ? '1.5 2.5' : '2 3',
+          squareNode: i % 5 === 2 && frac > 0.25,
+        });
+        rasters.push({
+          id: `rb-b-${i}`,
+          x1: midSplit,
+          x2: spineX,
+          y,
+          color: '#34d399',
+          opacity: 0.2 + frac * 0.22,
+          width: 1.0,
+          dash: '2 1.8',
+        });
+      }
+    }
+
+    // Lower Bearish stippled scanline bowl (~56 fine rows)
+    const bearRowsCnt = 56;
+    for (let i = 0; i < bearRowsCnt; i++) {
+      const frac = i / (bearRowsCnt - 1);
+      const y = originY + 3 + frac * Math.max(24, bearGate.bottom - originY - 6);
+      const widthFrac = Math.cos(Math.pow(frac, 1.15) * (Math.PI * 0.48)) * 0.96;
+      const xStart = Math.max(originX + 4, spineX - widthFrac * spanX);
+      const isBlue = i === 18 || i === 34;
+      if (isBlue) {
+        rasters.push({
+          id: `rr-blue-${i}`,
+          x1: Math.max(originX, spineX - spanX * 0.85),
+          x2: spineX,
+          y,
+          color: '#38bdf8',
+          opacity: 0.48,
+          width: 1.4,
+          glowBlue: true,
+        });
+      } else {
