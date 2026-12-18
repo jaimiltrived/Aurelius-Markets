@@ -125,7 +125,7 @@ export function App() {
     setLoading(true);
     setError(null);
     try {
-      const [pred, tel, bt, audit, mkt, reg, drf, deep, v3] = await Promise.all([
+      const [pred, tel, bt, audit, mkt, reg, drf] = await Promise.all([
         api.getPrediction(sym),
         api.getTelemetry(sym),
         api.getBacktest(sym),
@@ -133,8 +133,6 @@ export function App() {
         api.getMarketOverview(sym),
         api.getRegistry(sym),
         api.getFeatureDrift(sym),
-        api.getDeepIntelligence(sym),
-        api.getV3Terminal(sym),
       ]);
       setPrediction(pred);
       setTelemetry(tel);
@@ -143,11 +141,18 @@ export function App() {
       setMarket(mkt);
       setRegistry(reg);
       setDrift(drf);
-      setDeepIntel(deep);
-      setV3Terminal(v3);
+      setLoading(false);
+
+      // Defer heavy secondary tabs so overview paints immediately without spiking CPU
+      Promise.all([
+        api.getDeepIntelligence(sym).catch(() => null),
+        api.getV3Terminal(sym).catch(() => null),
+      ]).then(([deep, v3]) => {
+        if (deep) setDeepIntel(deep);
+        if (v3) setV3Terminal(v3);
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load market intelligence.');
-    } finally {
       setLoading(false);
     }
   }, []);
@@ -195,10 +200,13 @@ export function App() {
 
   const handleSettle = async () => {
     setSettling(true);
+    setError(null);
     try {
       await api.settlePending(ticker);
       const audit = await api.getAuditTrail(ticker);
       setAuditItems(audit);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to settle pending predictions');
     } finally {
       setSettling(false);
     }
