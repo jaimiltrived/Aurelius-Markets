@@ -2,10 +2,11 @@ import hashlib
 import json
 import logging
 import pickle
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
@@ -38,6 +39,16 @@ from app.ml.market_intelligence import check_event_risk
 from app.ml.regimes import MarketRegimeDetector
 
 logger = logging.getLogger(__name__)
+_BUNDLE_LOCK_GUARD = threading.Lock()
+_TICKER_LOCKS: Dict[str, threading.Lock] = {}
+_BUNDLE_RAM_CACHE: Dict[Tuple[str, str, str], "TrainedModelBundle"] = {}
+
+
+def _get_bundle_lock(ticker: str) -> threading.Lock:
+    with _BUNDLE_LOCK_GUARD:
+        if ticker not in _TICKER_LOCKS:
+            _TICKER_LOCKS[ticker] = threading.Lock()
+        return _TICKER_LOCKS[ticker]
 
 
 REGIME_DYNAMIC_WEIGHTS: Dict[str, Dict[str, float]] = {
@@ -198,22 +209,50 @@ def train_walk_forward_bundle(
     bundle_path: Path = artifact_path_override or (
         ARTIFACTS_DIR / f"{safe_name}_{dataset_hash}_{cfg_hash}.pkl"
     )
+    ram_key = (str(bundle_path), dataset_hash, cfg_hash)
 
-    if bundle_path.exists() and not force_retrain:
-        try:
-            with open(bundle_path, "rb") as f:
-                loaded = pickle.load(f)
-                trained_cols = list(getattr(loaded.xgb_model, "feature_names_in_", []))
-                if (
-                    hasattr(loaded, "gru_model")
-                    and hasattr(loaded, "q_reg_p50")
-                    and loaded.q_reg_p50 is not None
-                    and getattr(getattr(loaded, "calibrator", None), "cal_version", None) == "v3"
-                    and trained_cols == FEATURE_COLUMNS
-                ):
-                    return loaded
-        except Exception as exc:
-            logger.warning("Failed to load cached bundle for %s: %s", clean_ticker, exc)
+    with _get_bundle_lock(clean_ticker):
+        if not force_retrain and ram_key in _BUNDLE_RAM_CACHE:
+            return _BUNDLE_RAM_CACHE[ram_key]
+
+        if bundle_path.exists() and not force_retrain:
+            try:
+                with open(bundle_path, "rb") as f:
+                    loaded = pickle.load(f)
+                    trained_cols = list(getattr(loaded.xgb_model, "feature_names_in_", []))
+                    if (
+                        hasattr(loaded, "gru_model")
+                        and hasattr(loaded, "q_reg_p50")
+                        and loaded.q_reg_p50 is not None
+                        and getattr(getattr(loaded, "calibrator", None), "cal_version", None) == "v3"
+                        and trained_cols == FEATURE_COLUMNS
+                    ):
+                        _BUNDLE_RAM_CACHE[ram_key] = loaded
+                        return loaded
+            except Exception as exc:
+                logger.warning("Failed to load cached bundle for %s: %s", clean_ticker, exc)
+
+        return _train_walk_forward_bundle_locked(
+            clean_ticker=clean_ticker,
+            df=df,
+            dataset_hash=dataset_hash,
+            cfg=cfg,
+            cfg_hash=cfg_hash,
+            bundle_path=bundle_path,
+            ram_key=ram_key,
+        )
+
+
+def _train_walk_forward_bundle_locked(
+    clean_ticker: str,
+    df: pd.DataFrame,
+    dataset_hash: str,
+    cfg: Dict[str, Any],
+    cfg_hash: str,
+    bundle_path: Path,
+    ram_key: Tuple[str, str, str],
+) -> TrainedModelBundle:
+    t0 = time.perf_counter()
 
     exchange = infer_exchange(clean_ticker)
     cross_asset = fetch_cross_asset_context(period="5y")
@@ -495,6 +534,7 @@ def train_walk_forward_bundle(
     except Exception as exc:
         logger.warning("Could not cache model bundle: %s", exc)
 
+    _BUNDLE_RAM_CACHE[ram_key] = bundle
     return bundle
 
 
