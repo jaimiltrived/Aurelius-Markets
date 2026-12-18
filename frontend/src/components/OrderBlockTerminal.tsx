@@ -828,3 +828,859 @@ export const OrderBlockTerminal: React.FC<Props> = ({
           tileRefs.current[row.ticker] = el;
         }}
         type="button"
+        onMouseEnter={() => setHoveredTicker(row.ticker)}
+        onMouseLeave={() => setHoveredTicker(null)}
+        onClick={() => inspectNode(row.ticker, false)}
+        className={`group text-left rounded-[3px] border p-1.5 transition-all duration-150 relative ${
+          isDirectMatch
+            ? isBull
+              ? 'border-emerald-300 bg-[#082c1f] shadow-[0_0_20px_rgba(52,211,153,0.55)] ring-1 ring-emerald-300/90 z-30 scale-[1.03]'
+              : 'border-rose-300 bg-[#2f0915] shadow-[0_0_20px_rgba(251,113,133,0.55)] ring-1 ring-rose-300/90 z-30 scale-[1.03]'
+            : isBull
+            ? 'border-emerald-500/30 bg-[#04120d]/90 hover:border-emerald-400/80 hover:bg-[#071f16]'
+            : 'border-rose-500/30 bg-[#14050a]/90 hover:border-rose-400/80 hover:bg-[#210810]'
+        } ${hasActiveTrace && !highlighted ? 'opacity-20' : 'opacity-100'}`}
+      >
+        <span className="pointer-events-none absolute top-0 left-0 h-1.5 w-1.5 border-t border-l border-white/30" />
+        <span className="pointer-events-none absolute bottom-0 right-0 h-1.5 w-1.5 border-b border-r border-white/30" />
+
+        <div className="flex items-center justify-between gap-1 text-[9.5px] font-mono leading-none">
+          <span className="font-bold text-white truncate">
+            {row.ticker.replace('.NS', '').replace('.BO', '')}
+          </span>
+          <span className={`font-semibold ${isBull ? 'text-emerald-400' : 'text-rose-400'}`}>
+            {row.change_1d_pct >= 0 ? '+' : ''}
+            {row.change_1d_pct.toFixed(1)}%
+          </span>
+        </div>
+
+        <div className="mt-1 flex items-center justify-between text-[8.5px] text-stone-400 font-mono leading-none">
+          <span>
+            {row.currency_symbol}
+            {row.last_close.toFixed(0)}
+          </span>
+          <span className="inline-flex items-center gap-0.5">
+            <span>#{row.rank}</span>
+            {row.rank_delta > 0 ? (
+              <span className="text-emerald-400 inline-flex items-center">
+                <ArrowUp className="h-2 w-2" />
+                {row.rank_delta}
+              </span>
+            ) : row.rank_delta < 0 ? (
+              <span className="text-rose-400 inline-flex items-center">
+                <ArrowDown className="h-2 w-2" />
+                {Math.abs(row.rank_delta)}
+              </span>
+            ) : null}
+          </span>
+        </div>
+
+        <div className="mt-1.5 space-y-[2px]">
+          {bars.slice(-6).map((b, i) => (
+            <div key={i} className="h-[2.5px] w-full bg-white/5 overflow-hidden">
+              <div
+                style={{ width: `${Math.round(b * 100)}%` }}
+                className={`h-full ${isBull ? 'bg-emerald-400/80' : 'bg-rose-400/80'}`}
+              />
+            </div>
+          ))}
+        </div>
+      </button>
+    );
+  };
+
+  const renderLeaderTile = (row: OrderBlockBoardRow, isBull: boolean) => {
+    const bars =
+      row.vol_bars && row.vol_bars.length > 0 ? row.vol_bars : [0.45, 0.7, 0.9, 0.6, 0.95, 0.8];
+    const highlighted = isRowHighlighted(row);
+    const isDirectMatch =
+      tracedTicker === row.ticker || (hoveredSector && row.sector === hoveredSector);
+
+    return (
+      <button
+        key={`ldr-${isBull ? 'bu' : 'be'}-${row.ticker}`}
+        ref={(el) => {
+          tileRefs.current[row.ticker] = el;
+        }}
+        type="button"
+        onMouseEnter={() => setHoveredTicker(row.ticker)}
+        onMouseLeave={() => setHoveredTicker(null)}
+        onClick={() => inspectNode(row.ticker, false)}
+        className={`group w-full text-left rounded-[3px] border p-2 transition-all duration-150 relative flex flex-col justify-between ${
+          isDirectMatch
+            ? isBull
+              ? 'border-emerald-300 bg-[#082d20] shadow-[0_0_24px_rgba(52,211,153,0.6)] ring-1 ring-emerald-300 z-30 scale-[1.02]'
+              : 'border-rose-300 bg-[#300916] shadow-[0_0_24px_rgba(251,113,133,0.6)] ring-1 ring-rose-300 z-30 scale-[1.02]'
+            : isBull
+            ? 'border-emerald-400/45 bg-[#051811]/95 hover:border-emerald-300'
+            : 'border-rose-400/45 bg-[#19060c]/95 hover:border-rose-300'
+        } ${hasActiveTrace && !highlighted ? 'opacity-20' : 'opacity-100'}`}
+      >
+        <span className="pointer-events-none absolute top-0 left-0 h-2 w-2 border-t border-l border-white/65" />
+        <span className="pointer-events-none absolute top-0 right-0 h-2 w-2 border-t border-r border-white/65" />
+        <span className="pointer-events-none absolute bottom-0 left-0 h-2 w-2 border-b border-l border-white/65" />
+        <span className="pointer-events-none absolute bottom-0 right-0 h-2 w-2 border-b border-r border-white/65" />
+
+        <div>
+          <div className="flex items-center justify-between gap-1 text-[10px] font-mono">
+            <span className="font-bold text-white truncate">
+              {row.ticker.replace('.NS', '').replace('.BO', '')}
+            </span>
+            <span className={`font-bold ${isBull ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {row.change_1d_pct >= 0 ? '+' : ''}
+              {row.change_1d_pct.toFixed(1)}%
+            </span>
+          </div>
+
+          <div className="mt-1 inline-block rounded-[2px] border border-white/15 bg-black/50 px-1.5 py-0.5 text-[7.5px] font-mono font-bold tracking-wider uppercase text-white">
+            {row.buildup_tag || (isBull ? 'LONG BUILD-UP' : 'SHORT BUILD-UP')}
+          </div>
+        </div>
+
+        <div className="my-1.5 space-y-[2.5px]">
+          {bars.slice(-10).map((b, i) => (
+            <div key={i} className="h-[3px] w-full bg-white/5">
+              <div
+                style={{ width: `${Math.round(b * 100)}%` }}
+                className={`h-full ${isBull ? 'bg-emerald-400/90' : 'bg-rose-400/90'}`}
+              />
+            </div>
+          ))}
+        </div>
+
+        <div className="flex items-center justify-between text-[8.5px] font-mono text-stone-300">
+          <span>
+            {row.currency_symbol}
+            {row.last_close.toFixed(1)}
+          </span>
+          <span className="text-stone-400">
+            #{row.rank} · {row.risk_reward ?? '—'}R
+          </span>
+        </div>
+      </button>
+    );
+  };
+
+  const renderFeaturedSetupCard = (row: OrderBlockBoardRow, isBull: boolean) => {
+    const pctClamped =
+      row.conviction_pct ??
+      Math.min(99, Math.max(12, Math.round(Math.abs(row.strength_score) * 14)));
+    const highlighted = isRowHighlighted(row);
+    const isDirectMatch =
+      tracedTicker === row.ticker || (hoveredSector && row.sector === hoveredSector);
+
+    const lowRange = row.s1 ?? row.last_close * 0.97;
+    const highRange = row.r2 ?? row.r1 ?? row.last_close * 1.03;
+    const spotPct = Math.max(
+      6,
+      Math.min(94, ((row.last_close - lowRange) / Math.max(1e-6, highRange - lowRange)) * 100)
+    );
+
+    return (
+      <div
+        key={`feat-${isBull ? 'bull' : 'bear'}-${row.ticker}`}
+        ref={(el) => {
+          featuredRefs.current[row.ticker] = el;
+        }}
+        onMouseEnter={() => setHoveredTicker(row.ticker)}
+        onMouseLeave={() => setHoveredTicker(null)}
+        onClick={() => inspectNode(row.ticker, false)}
+        className={`cursor-pointer rounded-lg border p-2.5 transition-all duration-150 shadow-lg relative ${
+          isDirectMatch
+            ? isBull
+              ? 'border-emerald-300 ring-1 ring-emerald-300/90 shadow-[0_0_28px_rgba(52,211,153,0.45)] z-30'
+              : 'border-rose-300 ring-1 ring-rose-300/90 shadow-[0_0_28px_rgba(251,113,133,0.45)] z-30'
+            : activeTicker === row.ticker
+            ? 'ring-1 ring-amber-400/70'
+            : ''
+        } ${
+          isBull
+            ? 'border-emerald-500/40 bg-gradient-to-br from-[#062118] via-[#061114] to-[#04070b] hover:border-emerald-400/85'
+            : 'border-rose-500/40 bg-gradient-to-br from-[#26070f] via-[#14070d] to-[#04070b] hover:border-rose-400/85'
+        } ${hasActiveTrace && !highlighted ? 'opacity-20' : 'opacity-100'}`}
+      >
+        <span
+          className={`hidden xl:block absolute -left-[4px] top-1/2 -translate-y-1/2 h-2 w-2 rounded-full border ${
+            isDirectMatch
+              ? isBull
+                ? 'bg-emerald-300 border-white shadow-[0_0_8px_#4ade80]'
+                : 'bg-rose-300 border-white shadow-[0_0_8px_#fb7185]'
+              : isBull
+              ? 'bg-emerald-400 border-[#04140d]'
+              : 'bg-rose-400 border-[#1b050b]'
+          }`}
+        />
+
+        <div className="grid grid-cols-12 gap-2 items-center">
+          <div className="col-span-5 space-y-1">
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`rounded-[3px] px-2 py-0.5 text-[9.5px] font-extrabold tracking-wider ${
+                  isBull ? 'bg-emerald-400 text-[#03140c]' : 'bg-rose-500 text-white'
+                }`}
+              >
+                {isBull ? 'BULL' : 'BEAR'}
+              </span>
+              <NeuralRadialGauge pct={pctClamped} isBull={isBull} />
+            </div>
+
+            <div>
+              <div className="flex items-baseline gap-1.5">
+                <span className="font-mono text-xs font-bold text-white">
+                  {row.ticker.replace('.NS', '').replace('.BO', '')}
+                </span>
+                <span
+                  className={`font-mono text-[10px] font-semibold ${
+                    isBull ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
+                  {row.change_1d_pct >= 0 ? '+' : ''}
+                  {row.change_1d_pct.toFixed(2)}%
+                </span>
+              </div>
+              <p className="truncate text-[9.5px] text-stone-300 font-mono">
+                {formatPrice(row.last_close, row.ticker, row.currency_symbol)} &middot; {row.sector}
+              </p>
+            </div>
+          </div>
+
+          <div className="col-span-7 relative rounded border border-white/10 bg-[#020508]/95 px-2 py-1">
+            <div className="flex items-center justify-between text-[7.5px] font-mono mb-0.5">
+              <span
+                className={`rounded px-1 py-0.5 font-bold uppercase ${
+                  isBull
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'bg-rose-500/20 text-rose-300'
+                }`}
+              >
+                {row.buildup_tag || (isBull ? 'LONG BUILD-UP' : 'SHORT BUILD-UP')}
+              </span>
+              <span className="text-stone-400">
+                &Delta; {row.change_1d_pct >= 0 ? '+' : ''}
+                {row.change_1d_pct.toFixed(1)}%
+              </span>
+            </div>
+            <MiniSparklineCardChart row={row} isBull={isBull} />
+          </div>
+        </div>
+
+        <div className="mt-2 grid grid-cols-5 gap-1 border-t border-white/10 pt-1.5 font-mono text-[8.5px]">
+          <div>
+            <span className="block text-[7.5px] text-stone-500">S1</span>
+            <span className="text-amber-300">
+              {row.s1 ? `${row.currency_symbol}${row.s1.toFixed(0)}` : '—'}
+            </span>
+          </div>
+          <div className="col-span-2">
+            <span className="block text-[7.5px] text-stone-500">ZONE</span>
+            <span className={isBull ? 'text-emerald-300' : 'text-rose-300'}>
+              {row.active_ob_low && row.active_ob_high
+                ? `${row.currency_symbol}${row.active_ob_low.toFixed(0)}–${row.active_ob_high.toFixed(0)}`
+                : 'No Unmit OB'}
+            </span>
+          </div>
+          <div>
+            <span className="block text-[7.5px] text-stone-500">R1 / R2</span>
+            <span className="text-emerald-300">
+              {row.r1 ? `${row.currency_symbol}${row.r1.toFixed(0)}` : '—'}
+            </span>
+          </div>
+          <div className="text-right">
+            <span className="block text-[7.5px] text-stone-500">RISK / R:R</span>
+            <span className="text-stone-200">
+              {row.risk_pct !== undefined ? `${row.risk_pct.toFixed(1)}%` : '—'} /{' '}
+              {row.risk_reward ?? '—'}R
+            </span>
+          </div>
+        </div>
+
+        <div className="mt-1.5 relative h-1 w-full rounded-full bg-white/10">
+          <div
+            className="h-full rounded-full"
+            style={{
+              width: `${spotPct}%`,
+              background: isBull
+                ? 'linear-gradient(90deg, #f59e0b, #10b981, #4ade80)'
+                : 'linear-gradient(90deg, #fb7185, #f43f5e, #f59e0b)',
+            }}
+          />
+          <span
+            style={{ left: `${spotPct}%` }}
+            className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 h-2 w-0.5 bg-white shadow-[0_0_6px_#fff]"
+          />
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-3 relative pb-4">
+      <div
+        ref={canvasRef}
+        className="isolate classic-radar-bg rounded-xl border border-[#141820] p-3 sm:p-4 shadow-[0_0_80px_rgba(0,0,0,0.95)] relative overflow-hidden"
+      >
+        {/* Top Seismograph Strip with Horizontal Staff Lines & Zero-Cross Starburst */}
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3 pb-2 border-b border-white/[0.06] relative z-20">
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-3">
+              <div className="relative flex h-9 items-center gap-[2px] px-2">
+                {/* Faint horizontal staff lines behind impulse bars */}
+                <div className="pointer-events-none absolute inset-x-0 top-1.5 h-[1px] bg-white/[0.07]" />
+                <div className="pointer-events-none absolute inset-x-0 top-3 h-[1px] bg-white/[0.05]" />
+                <div className="pointer-events-none absolute inset-x-0 bottom-3 h-[1px] bg-white/[0.05]" />
+                <div className="pointer-events-none absolute inset-x-0 bottom-1.5 h-[1px] bg-white/[0.07]" />
+
+                {sortedImpulsePoints.map((pt, idx) => {
+                  const isUp = pt.change_1d_pct >= 0;
+                  const prevIsUp = idx > 0 ? sortedImpulsePoints[idx - 1].change_1d_pct >= 0 : isUp;
+                  const isZeroCross = idx > 0 && isUp && !prevIsUp;
+                  const barH = Math.min(15, Math.max(3, Math.round(Math.abs(pt.change_1d_pct) * 3.5)));
+                  const activePt = tracedTicker === pt.ticker;
+                  return (
+                    <React.Fragment key={`top-${pt.ticker}`}>
+                      {isZeroCross && (
+                        <span className="mx-0.5 h-2.5 w-2.5 rounded-full bg-white shadow-[0_0_10px_#fff] shrink-0" />
+                      )}
+                      <button
+                        type="button"
+                        title={`${pt.ticker}: ${pt.change_1d_pct >= 0 ? '+' : ''}${pt.change_1d_pct}%`}
+                        onMouseEnter={() => setHoveredTicker(pt.ticker)}
+                        onMouseLeave={() => setHoveredTicker(null)}
+                        onClick={() => inspectNode(pt.ticker, false)}
+                        className={`flex h-9 w-1.5 flex-col items-center justify-center transition ${
+                          activePt ? 'scale-150 brightness-150' : 'hover:scale-125'
+                        }`}
+                      >
+                        <div className="h-4.5 flex items-end">
+                          {isUp && (
+                            <div
+                              style={{ height: `${barH}px` }}
+                              className="w-1 bg-emerald-400 rounded-t-[1px]"
+                            />
+                          )}
+                        </div>
+                        <div className="w-full h-[1px] bg-white/30" />
+                        <div className="h-4.5 flex items-start">
+                          {!isUp && (
+                            <div
+                              style={{ height: `${barH}px` }}
+                              className="w-1 bg-rose-400 rounded-b-[1px]"
+                            />
+                          )}
+                        </div>
+                      </button>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+
+              {mp && (
+                <div className="font-mono text-[9.5px] leading-snug">
+                  <div className="text-emerald-400 font-bold">
+                    &#9650; BULLISH {mp.bullish_count} ({mp.bullish_breadth_pct}%)
+                  </div>
+                  <div className="text-rose-400 font-bold">
+                    &#9660; BEARISH {mp.bearish_count} ({mp.bearish_breadth_pct}%)
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <span className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[9.5px] font-mono text-emerald-300">
+              <Eye className="h-3 w-3" />
+              All {allVisibleNodes.length} Nodes Visible
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="hidden sm:flex items-center gap-1 rounded border border-white/10 bg-black/50 p-0.5 text-[10px] font-mono">
+              {(
+                [
+                  ['ALL', 'All'],
+                  ['INSIDE_OB', 'In OB'],
+                  ['HIGH_RR', 'R:R ≥1.5'],
+                ] as const
+              ).map(([m, label]) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setSignalMode(m)}
+                  className={`rounded px-2 py-0.5 transition ${
+                    signalMode === m
+                      ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/40'
+                      : 'text-stone-400 hover:text-stone-200 border border-transparent'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative">
+              <Search className="h-3 w-3 text-stone-500 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={nodeQuery}
+                onChange={(e) => setNodeQuery(e.target.value)}
+                placeholder="Filter node..."
+                className="w-28 sm:w-32 rounded border border-white/10 bg-black/60 pl-6 pr-5 py-1 text-[10.5px] font-mono text-stone-200 placeholder:text-stone-500 focus:border-emerald-400/60 focus:outline-none"
+              />
+              {nodeQuery && (
+                <button
+                  type="button"
+                  onClick={() => setNodeQuery('')}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-stone-500 hover:text-white"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+
+            {sectorFilter && (
+              <button
+                type="button"
+                onClick={() => setSectorFilter(null)}
+                className="rounded border border-amber-400/50 bg-amber-500/15 px-2 py-1 text-[10px] font-mono text-amber-200"
+              >
+                {sectorFilter} &times;
+              </button>
+            )}
+            {(['ALL', 'INDIA', 'US'] as const).map((ex) => (
+              <button
+                key={ex}
+                type="button"
+                onClick={() => setExchangeFilter(ex)}
+                className={`rounded border px-2 py-1 text-[10.5px] font-mono transition ${
+                  exchangeFilter === ex
+                    ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200'
+                    : 'border-white/10 bg-black/50 text-stone-400 hover:text-stone-200'
+                }`}
+              >
+                {ex === 'ALL' ? 'All' : ex === 'INDIA' ? 'India (₹)' : 'US ($)'}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => fetchBoard(true)}
+              disabled={loadingBoard}
+              className="inline-flex items-center gap-1 rounded border border-white/10 bg-black/50 px-2 py-1 text-[10.5px] font-mono text-stone-300 hover:border-emerald-500/40 hover:text-emerald-200 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${loadingBoard ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+
+        {/* Background Stippled Dome, Blue Spectral Lines, Jagged Stock Ridges & Crescent Lens (z-10) */}
+        {!loadingBoard && board && canvasSize.w > 0 && (
+          <svg
+            width={canvasSize.w}
+            height={canvasSize.h}
+            viewBox={`0 0 ${canvasSize.w} ${canvasSize.h}`}
+            className="pointer-events-none absolute inset-0 z-10 hidden xl:block"
+          >
+            <defs>
+              <filter id="blueGlow" x="-10%" y="-80%" width="120%" height="260%">
+                <feGaussianBlur stdDeviation="2.4" result="b" />
+                <feMerge>
+                  <feMergeNode in="b" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+
+            {/* Stippled Horizontal Scanline Dome + Blue Glow Spectral Lines + Hollow Square Fringe Nodes */}
+            <g opacity={hasActiveTrace ? 0.16 : 0.92}>
+              {rasterLines.map((rl) => (
+                <g key={rl.id} filter={rl.glowBlue ? 'url(#blueGlow)' : undefined}>
+                  <line
+                    x1={rl.x1}
+                    x2={rl.x2}
+                    y1={rl.y}
+                    y2={rl.y}
+                    stroke={rl.color}
+                    strokeOpacity={rl.opacity}
+                    strokeWidth={rl.width ?? 0.9}
+                    strokeDasharray={rl.dash}
+                  />
+                  {rl.squareNode && (
+                    <rect
+                      x={rl.x1 - 3}
+                      y={rl.y - 2}
+                      width="4"
+                      height="4"
+                      fill="none"
+                      stroke={rl.color}
+                      strokeOpacity="0.65"
+                      strokeWidth="0.7"
+                    />
+                  )}
+                </g>
+              ))}
+            </g>
+
+            {/* Organic Jagged Stock-Wave Ridge Contours + Exact On-Curve Particles */}
+            <g opacity={hasActiveTrace ? 0.2 : 0.95}>
+              {ambientStrands.map((s) => (
+                <g key={s.id}>
+                  <path
+                    d={s.d}
+                    fill="none"
+                    stroke={s.color}
+                    strokeWidth={s.width}
+                    strokeOpacity={s.opacity}
+                  />
+                  {s.dotX !== undefined && s.dotY !== undefined && (
+                    <circle
+                      cx={s.dotX}
+                      cy={s.dotY}
+                      r="1.3"
+                      fill={s.color}
+                      fillOpacity={Math.min(0.95, s.opacity * 2.3)}
+                    />
+                  )}
+                </g>
+              ))}
+            </g>
+
+            {/* Full-Height Glowing Silver Spine, Sparkles, Horizon Axis & Split S-Curve */}
+            {gateGeo && (
+              <g opacity={hasActiveTrace ? 0.45 : 0.98}>
+                {/* Full-height crisp silver-white vertical spine */}
+                <line
+                  x1={gateGeo.spineX}
+                  y1={gateGeo.bullGateTop}
+                  x2={gateGeo.spineX}
+                  y2={gateGeo.bearGateBot}
+                  stroke="#ffffff"
+                  strokeOpacity="0.78"
+                  strokeWidth="1.35"
+                />
+                {/* Collector Box Sparkle Stars */}
+                {gateGeo.sparkles.map((sp, i) => (
+                  <circle
+                    key={`sp-${i}`}
+                    cx={sp.x}
+                    cy={sp.y}
+                    r={sp.r}
+                    fill={sp.color}
+                    fillOpacity="0.9"
+                  />
+                ))}
+                {/* Bright Glowing Horizon Axis from Left Origin to Spine + Crescent Midpoint */}
+                <line
+                  x1={gateGeo.originX}
+                  y1={gateGeo.midY}
+                  x2={gateGeo.bullGateRight + 10}
+                  y2={gateGeo.midY}
+                  stroke="#ffffff"
+                  strokeOpacity="0.82"
+                  strokeWidth="1.35"
+                />
+                {/* S-Curve Splitting cleanly into Stage 2 Bull/Bear Horizon */}
+                <path
+                  d={`M ${(gateGeo.bullGateRight + 10).toFixed(1)},${gateGeo.midY.toFixed(1)} C ${(gateGeo.bullGateRight + 32).toFixed(1)},${gateGeo.midY.toFixed(1)} ${(gateGeo.matrixLeft - 18).toFixed(1)},${gateGeo.matrixSplitY.toFixed(1)} ${gateGeo.matrixLeft.toFixed(1)},${gateGeo.matrixSplitY.toFixed(1)}`}
+                  fill="none"
+                  stroke="#e2e8f0"
+                  strokeOpacity="0.65"
+                  strokeWidth="1.2"
+                />
+                <circle cx={gateGeo.spineX} cy={gateGeo.midY} r="2.8" fill="#ffffff" />
+                <circle cx={gateGeo.bullGateRight + 10} cy={gateGeo.midY} r="2.4" fill="#ffffff" />
+                {/* Glowing Left Origin Starburst */}
+                <circle cx={gateGeo.originX} cy={gateGeo.originY} r="3.8" fill="#ffffff" />
+                <circle cx={gateGeo.originX} cy={gateGeo.originY} r="8" fill="#34d399" fillOpacity="0.35" />
+                <circle cx={gateGeo.originX} cy={gateGeo.originY} r="14" fill="#34d399" fillOpacity="0.12" />
+              </g>
+            )}
+
+            {/* Ambient Unhighlighted Cross-Stage Axons */}
+            {flowPaths.map((p) => {
+              if (p.stage === 'gate-bridge' || isPathHighlighted(p)) return null;
+              return (
+                <path
+                  key={p.id}
+                  d={p.d}
+                  fill="none"
+                  stroke={p.isBull ? '#10b981' : '#f43f5e'}
+                  strokeWidth={p.stage === 'tile-to-featured' ? '1.15' : '0.8'}
+                  strokeOpacity={hasActiveTrace ? 0.05 : p.stage === 'sector-to-gate' ? 0.14 : 0.34}
+                />
+              );
+            })}
+          </svg>
+        )}
+
+        {/* Foreground Active Traced Pathway SVG (z-[25], unbroken above dimmed tiles) */}
+        {!loadingBoard && board && canvasSize.w > 0 && hasActiveTrace && (
+          <svg
+            width={canvasSize.w}
+            height={canvasSize.h}
+            viewBox={`0 0 ${canvasSize.w} ${canvasSize.h}`}
+            className="pointer-events-none absolute inset-0 z-[25] hidden xl:block"
+          >
+            <defs>
+              <filter id="obNeonGlow" x="-30%" y="-30%" width="160%" height="160%">
+                <feGaussianBlur stdDeviation="3.5" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+            {flowPaths.map((p) => {
+              if (!isPathHighlighted(p)) return null;
+              const strokeCol = p.isBull ? '#4ade80' : '#fb7185';
+              return (
+                <g key={`hi-${p.id}`} filter="url(#obNeonGlow)">
+                  <path
+                    d={p.d}
+                    fill="none"
+                    stroke={strokeCol}
+                    strokeWidth="3.2"
+                    strokeOpacity="0.98"
+                  />
+                  <path
+                    d={p.d}
+                    fill="none"
+                    stroke="#ffffff"
+                    strokeWidth="1.5"
+                    strokeOpacity="0.92"
+                    className="neural-flow-active"
+                  />
+                  {p.stage !== 'gate-bridge' && (
+                    <>
+                      <circle cx={p.x1} cy={p.y1} r="3.4" fill="#ffffff" />
+                      <circle cx={p.x2} cy={p.y2} r="3.4" fill={strokeCol} />
+                      <circle r="3.4" fill="#ffffff">
+                        <animateMotion dur="1.05s" repeatCount="indefinite" path={p.d} />
+                      </circle>
+                    </>
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+        )}
+
+        {loadingBoard && !board ? (
+          <div className="flex h-[560px] items-center justify-center text-xs text-stone-400">
+            <Activity className="h-5 w-5 animate-pulse text-emerald-400 mr-2" />
+            Synthesizing stippled neural dome, crescent spine &amp; all equity nodes...
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 xl:grid-cols-[1.08fr_1.46fr_1.04fr] items-stretch relative z-20">
+            {/* STAGE 1: Far-Left Vertical Rail + Origin + Corner-Floating Sectors + Full-Width Neural Dome & Spine */}
+            <div className="relative flex items-stretch min-h-[560px] py-1">
+              {/* Far-left Continuous Green/Red Vertical Axis Line */}
+              <div className="hidden sm:flex flex-col items-center py-2 w-2.5 shrink-0 z-20">
+                <div className="w-[2px] flex-1 bg-gradient-to-b from-emerald-400 via-emerald-500/85 to-emerald-400/35 rounded-full shadow-[0_0_8px_rgba(16,185,129,0.5)]" />
+                <div className="h-2 w-2 rounded-full bg-white my-1 shadow-[0_0_8px_#fff]" />
+                <div className="w-[2px] flex-1 bg-gradient-to-b from-rose-400/35 via-rose-500/85 to-rose-400 rounded-full shadow-[0_0_8px_rgba(244,63,94,0.5)]" />
+              </div>
+
+              {/* Left Origin + Top/Bottom Corner Sector Clusters (Positioned like media_1797587532790_e4d4789a.jpg!) */}
+              <div className="relative flex-1 flex items-stretch justify-between pl-1.5 pr-2">
+                {/* Left Corner Column: Top Bullish Sectors, Center Origin Anchor, Bottom Bearish Sectors */}
+                <div className="w-[44%] flex flex-col justify-between py-1 z-20 pointer-events-auto">
+                  {/* Top-Left Bullish Sector Pills */}
+                  <div className="space-y-1 pr-2">
+                    {bullSectors.map((sec) => renderSectorButton(sec))}
+                  </div>
+
+                  {/* Origin Starburst Anchor right next to left axis! */}
+                  <div ref={originRef} className="w-3 h-3 self-start -ml-1 my-2 rounded-full" />
+
+                  {/* Bottom-Left Bearish Sector Pills */}
+                  <div className="space-y-1 pr-2">
+                    {bearSectors.map((sec) => renderSectorButton(sec))}
+                  </div>
+                </div>
+
+                {/* Right Edge of Stage 1: Tall Collector Boxes & Full-Height Spine */}
+                <div className="flex flex-col items-end justify-between py-1 pr-2 z-20">
+                  <div
+                    ref={bullGateRef}
+                    className={`w-11 h-24 rounded-[2px] border relative flex flex-col justify-between p-1 transition ${
+                      tracedNode && tracedNode.strength_score >= 0
+                        ? 'border-emerald-300 bg-[#072b1d]/85 shadow-[0_0_20px_rgba(52,211,153,0.55)]'
+                        : 'border-emerald-400/60 bg-[#041811]/70'
+                    }`}
+                  >
+                    <span className="pointer-events-none absolute -top-1 -left-1 h-2.5 w-2.5 border-t-2 border-l-2 border-emerald-200" />
+                    <span className="pointer-events-none absolute -top-1 -right-1 h-2.5 w-2.5 border-t-2 border-r-2 border-emerald-200" />
+                    <span className="pointer-events-none absolute -bottom-1 -left-1 h-2.5 w-2.5 border-b-2 border-l-2 border-emerald-200" />
+                    <span className="pointer-events-none absolute -bottom-1 -right-1 h-2.5 w-2.5 border-b-2 border-r-2 border-emerald-200" />
+                    {Array.from({ length: 12 }).map((_, i) => (
+                      <div
+                        key={i}
+                        style={{ width: `${55 + ((i * 21) % 45)}%` }}
+                        className="h-[1.5px] bg-emerald-400/80"
+                      />
+                    ))}
+                  </div>
+
+                  <div
+                    ref={bearGateRef}
+                    className={`w-11 h-24 rounded-[2px] border relative flex flex-col justify-between p-1 transition ${
+                      tracedNode && tracedNode.strength_score < 0
+                        ? 'border-rose-300 bg-[#2d0813]/85 shadow-[0_0_20px_rgba(251,113,133,0.55)]'
+                        : 'border-rose-400/60 bg-[#1b060c]/70'
+                    }`}
+                  >
+                    <span className="pointer-events-none absolute -top-1 -left-1 h-2.5 w-2.5 border-t-2 border-l-2 border-rose-200" />
+                    <span className="pointer-events-none absolute -top-1 -right-1 h-2.5 w-2.5 border-t-2 border-r-2 border-rose-200" />
+                    <span className="pointer-events-none absolute -bottom-1 -left-1 h-2.5 w-2.5 border-b-2 border-l-2 border-rose-200" />
+                    <span className="pointer-events-none absolute -bottom-1 -right-1 h-2.5 w-2.5 border-b-2 border-r-2 border-rose-200" />
+                    {Array.from({ length: 12 }).map((_, i) => (
+                      <div
+                        key={i}
+                        style={{ width: `${55 + ((i * 23) % 45)}%` }}
+                        className="h-[1.5px] bg-rose-400/80"
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* STAGE 2: Borderless Classic Stepped 4-Column Matrix */}
+            <div className="flex flex-col justify-between gap-2.5">
+              <div className="flex-1 grid grid-cols-1 sm:grid-cols-4 gap-1.5 items-stretch">
+                <div className="sm:col-span-3 grid grid-cols-2 sm:grid-cols-3 gap-1.5 content-start">
+                  {matrixBullSecondary.length > 0 ? (
+                    matrixBullSecondary.map((row) => renderCompactTile(row, true))
+                  ) : bullRows.length === 0 ? (
+                    <div className="col-span-3 flex items-center justify-center py-10 text-xs text-stone-500">
+                      No bullish nodes match filter.
+                    </div>
+                  ) : null}
+                </div>
+                <div className="sm:col-span-1 flex flex-col justify-between gap-1.5">
+                  {featuredBull.map((row) => renderLeaderTile(row, true))}
+                </div>
+              </div>
+
+              <div
+                ref={matrixDividerRef}
+                className="h-[1px] w-full bg-gradient-to-r from-white/60 via-white/25 to-white/10"
+              />
+
+              <div className="flex-1 grid grid-cols-1 sm:grid-cols-4 gap-1.5 items-stretch">
+                <div className="sm:col-span-3 grid grid-cols-2 sm:grid-cols-3 gap-1.5 content-start">
+                  {matrixBearSecondary.length > 0 ? (
+                    matrixBearSecondary.map((row) => renderCompactTile(row, false))
+                  ) : bearRows.length === 0 ? (
+                    <div className="col-span-3 flex items-center justify-center py-10 text-xs text-stone-500">
+                      No bearish nodes match filter.
+                    </div>
+                  ) : null}
+                </div>
+                <div className="sm:col-span-1 flex flex-col justify-between gap-1.5">
+                  {featuredBear.map((row) => renderLeaderTile(row, false))}
+                </div>
+              </div>
+            </div>
+
+            {/* STAGE 3: Featured BULL (Top 3) & BEAR (Bottom 3) Output Cards */}
+            <div className="flex flex-col justify-between gap-2">
+              <div className="space-y-2">
+                {featuredBull.map((row) => renderFeaturedSetupCard(row, true))}
+              </div>
+              <div className="space-y-2">
+                {featuredBear.map((row) => renderFeaturedSetupCard(row, false))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Bottom Status Bar */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-[10px] font-mono text-stone-400 relative z-20">
+          {tracedNode ? (
+            <div className="flex flex-wrap items-center gap-1.5 text-stone-200">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  tracedNode.strength_score >= 0
+                    ? 'bg-emerald-400 shadow-[0_0_8px_#4ade80]'
+                    : 'bg-rose-400 shadow-[0_0_8px_#fb7185]'
+                }`}
+              />
+              <span className="text-stone-400">TRACING FLOW:</span>
+              <span className="text-amber-300">{tracedNode.sector}</span>
+              <span className="text-stone-500">&rarr;</span>
+              <span className="font-bold text-white">
+                {tracedNode.ticker.replace('.NS', '').replace('.BO', '')}
+              </span>
+              <span className="text-stone-400">
+                ({formatPrice(tracedNode.last_close, tracedNode.ticker, tracedNode.currency_symbol)},{' '}
+                {tracedNode.change_1d_pct >= 0 ? '+' : ''}
+                {tracedNode.change_1d_pct.toFixed(2)}%, CONV {tracedNode.conviction_pct ?? 75}%)
+              </span>
+            </div>
+          ) : hoveredSector ? (
+            <div className="flex items-center gap-2 text-stone-200">
+              <span className="h-2 w-2 rounded-full bg-amber-400" />
+              <span>
+                SECTOR CLUSTER: <strong className="text-amber-300">{hoveredSector}</strong>
+              </span>
+            </div>
+          ) : (
+            <span>
+              Hover any sector, node tile, or BULL/BEAR card to trace its flow path. Click any node
+              for unlocked levels &amp; chart.
+            </span>
+          )}
+          <span className="text-stone-500">
+            {allVisibleNodes.length} / {board?.total_scanned ?? allVisibleNodes.length} nodes visible
+          </span>
+        </div>
+      </div>
+
+      {/* Bottom-Right Live Update Countdown Badge */}
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={() => fetchBoard(true)}
+          className="inline-flex items-center gap-2 rounded-full border border-[#222836] bg-[#0b0e14] px-3.5 py-1.5 text-[11px] font-mono text-stone-300 shadow-lg hover:border-amber-400/50 transition"
+        >
+          <span
+            className={`h-2 w-2 rounded-full ${
+              loadingBoard ? 'animate-ping bg-emerald-400' : 'bg-amber-400'
+            }`}
+          />
+          {loadingBoard ? 'Scanning live nodes...' : `Waiting for the next update... (${countdown}s)`}
+        </button>
+      </div>
+
+      {/* Unlocked Floating Node Inspector Card */}
+      {inspectedNode && !showFullModal && (
+        <OrderBlockNodeInspector
+          node={inspectedNode}
+          chart={popupChart}
+          chartLoading={popupLoading}
+          onClose={() => setInspectedTicker(null)}
+          onStepNode={handleStepNode}
+          onOpenFullModal={() => setShowFullModal(true)}
+          onOpenDeepAnalysis={(sym) => {
+            setInspectedTicker(null);
+            onOpenDeepAnalysis?.(sym);
+          }}
+        />
+      )}
+
+      {/* Full-Screen SMC Order Block Candlestick Chart Modal */}
+      {inspectedTicker && showFullModal && (
+        <OrderBlockChartModal
+          chart={popupChart}
+          loading={popupLoading}
+          prediction={prediction}
+          onClose={() => setShowFullModal(false)}
+          onOpenDeepAnalysis={(sym) => {
+            setShowFullModal(false);
+            setInspectedTicker(null);
+            onOpenDeepAnalysis?.(sym);
+          }}
+        />
+      )}
+    </div>
+  );
+};
