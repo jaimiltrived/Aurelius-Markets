@@ -1598,3 +1598,46 @@ export interface OrderBlockSectorFlowItem {
   top_change_pct: number;
 }
 
+export interface OrderBlockTerminalResponse {
+  generated_at_utc: string;
+  exchange_filter: string;
+  sector_filter: string | null;
+  total_scanned: number;
+  market_picture: {
+    bullish_count: number;
+    bearish_count: number;
+    bullish_breadth_pct: number;
+    bearish_breadth_pct: number;
+    points: Array<Omit<OrderBlockBoardRow, 'rank' | 'rank_delta'>>;
+  };
+  sector_flow: OrderBlockSectorFlowItem[];
+  bullish_board: OrderBlockBoardRow[];
+  bearish_board: OrderBlockBoardRow[];
+}
+
+export interface OrderBlockChartCandle {
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  ema20: number;
+}
+
+export interface OrderBlockChartResponse {
+  ticker: string;
+  exchange: string;
+  currency_code: string;
+  currency_symbol: string;
+  data_source: string;
+  last_close: number;
+  change_1d_pct: number;
+  candles: OrderBlockChartCandle[];
+  order_blocks: OrderBlockZone[];
+  active_bullish_ob: OrderBlockZone | null;
+  active_bearish_ob: OrderBlockZone | null;
+  bsl_level: number | null;
+  ssl_level: number | null;
+  ob_bias: string;
+}
