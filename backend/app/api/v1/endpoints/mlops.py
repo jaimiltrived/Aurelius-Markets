@@ -1,6 +1,9 @@
 import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import List
+from typing import Any, Dict, List, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -18,6 +21,7 @@ from app.ml.data_pipeline import (
 )
 from app.ml.drift import analyze_feature_drift
 from app.ml.features import build_features
+from app.ml.global_equity_engine import get_cached_or_disk_global_equity_signal
 from app.ml.llama_analyst import (
     analyze_graph_with_llama,
     check_llama_status,
@@ -29,6 +33,7 @@ from app.ml.market_intelligence import (
     fetch_news_and_current_affairs,
 )
 from app.ml.models import generate_live_prediction, train_walk_forward_bundle
+from app.ml.pit_intelligence import get_symbol_data_intelligence_report
 from app.ml.symbol_search import normalize_ticker_input
 from app.models.db_models import GovernanceEvent, ModelRegistryEntry
 from app.models.schemas import (
@@ -135,6 +140,76 @@ def _ensure_champion_registered(ticker: str, db: Session) -> None:
     db.commit()
 
 
+_OVERVIEW_LOCK = threading.Lock()
+_OVERVIEW_CACHE: Dict[Tuple[str, str], Tuple[float, List[ModelOverviewItem]]] = {}
+_CHAMPION_PKL_CACHE: Dict[Tuple[str, int], Any] = {}
+_OVERVIEW_TTL_SECONDS = 60.0
+
+
+def _build_single_overview_item(c_meta: Dict[str, Any]) -> ModelOverviewItem | None:
+    import pickle
+    from pathlib import Path
+    from app.ml.features import FEATURE_COLUMNS
+
+    ticker = c_meta["ticker"]
+    ex = c_meta["exchange"]
+    ccy_code, ccy_sym = infer_currency(ticker)
+    bundle_override = None
+    art_path = Path(str(c_meta["artifact_path"] or ""))
+    if art_path.exists():
+        try:
+            mtime_ns = art_path.stat().st_mtime_ns
+            pkl_key = (str(art_path), mtime_ns)
+            loaded = _CHAMPION_PKL_CACHE.get(pkl_key)
+            if loaded is None:
+                with open(art_path, "rb") as f:
+                    loaded = pickle.load(f)
+                _CHAMPION_PKL_CACHE[pkl_key] = loaded
+            trained_cols = list(getattr(loaded.xgb_model, "feature_names_in_", []))
+            if (
+                hasattr(loaded, "gru_model")
+                and hasattr(loaded, "q_reg_p50")
+                and loaded.q_reg_p50 is not None
+                and getattr(getattr(loaded, "calibrator", None), "cal_version", None) in ("v2", "v3")
+                and trained_cols == FEATURE_COLUMNS
+            ):
+                bundle_override = loaded
+        except Exception:
+            bundle_override = None
+
+    if bundle_override is None:
+        # Avoid blocking GET /models/overview by retraining dozens of stale champions sequentially.
+        return None
+
+    try:
+        pred = generate_live_prediction(ticker, bundle_override=bundle_override)
+        tf = pred["tomorrow_facts"]
+        return ModelOverviewItem(
+            ticker=ticker,
+            exchange=ex,
+            currency_code=ccy_code,
+            currency_symbol=ccy_sym,
+            model_version=c_meta["model_version"],
+            model_family=c_meta["model_family"],
+            stage=c_meta["stage"],
+            brier_score=c_meta["brier_score"],
+            ece_score=c_meta["ece_score"],
+            roc_auc=c_meta["roc_auc"],
+            accuracy=c_meta["accuracy"],
+            sharpe_ratio=c_meta["sharpe_ratio"],
+            psi_score=c_meta["psi_score"],
+            last_close=pred["last_close"],
+            calibrated_probability=pred["calibrated_probability"],
+            signal_label=pred["signal_label"],
+            predicted_high_price=tf["predicted_high_price"],
+            predicted_low_price=tf["predicted_low_price"],
+            expected_median_price=tf["expected_median_price"],
+            promoted_at=c_meta["promoted_at"],
+        )
+    except Exception:
+        return None
+
+
 @router.get("/models/overview", response_model=List[ModelOverviewItem])
 def get_all_models_overview(
     exchange: str | None = None,
@@ -144,71 +219,63 @@ def get_all_models_overview(
     Return all registered Champion models (including all Indian NSE/BSE & US models)
     with live Tomorrow predictions, currency symbols, and validation metrics.
     """
-    import pickle
-    from pathlib import Path
-    from app.ml.features import FEATURE_COLUMNS
-
     champs = (
         db.query(ModelRegistryEntry)
         .filter(ModelRegistryEntry.stage == "CHAMPION")
-        .order_by(ModelRegistryEntry.ticker.asc())
+        .order_by(ModelRegistryEntry.promoted_at.desc(), ModelRegistryEntry.ticker.asc())
         .all()
     )
 
-    items: List[ModelOverviewItem] = []
+    ex_filter = (exchange or "ALL").upper().strip()
+    seen_tickers = set()
+    targets: List[Dict[str, Any]] = []
     for c in champs:
-        ex = infer_exchange(c.ticker)
-        if exchange and exchange.upper() != "ALL" and ex != exchange.upper():
+        tkr = str(c.ticker or "").strip()
+        if not tkr or tkr.startswith("GLOBAL_EQUITY_") or "SharedMultiStock" in str(c.model_family or ""):
             continue
-
-        ccy_code, ccy_sym = infer_currency(c.ticker)
-        bundle_override = None
-        if Path(c.artifact_path).exists():
-            try:
-                with open(c.artifact_path, "rb") as f:
-                    loaded = pickle.load(f)
-                    trained_cols = list(getattr(loaded.xgb_model, "feature_names_in_", []))
-                    if (
-                        hasattr(loaded, "gru_model")
-                        and hasattr(loaded, "q_reg_p50")
-                        and loaded.q_reg_p50 is not None
-                        and getattr(getattr(loaded, "calibrator", None), "cal_version", None) == "v3"
-                        and trained_cols == FEATURE_COLUMNS
-                    ):
-                        bundle_override = loaded
-            except Exception:
-                bundle_override = None
-
-        try:
-            pred = generate_live_prediction(c.ticker, bundle_override=bundle_override)
-            tf = pred["tomorrow_facts"]
-            items.append(
-                ModelOverviewItem(
-                    ticker=c.ticker,
-                    exchange=ex,
-                    currency_code=ccy_code,
-                    currency_symbol=ccy_sym,
-                    model_version=c.model_version,
-                    model_family=c.model_family,
-                    stage=c.stage,
-                    brier_score=c.brier_score,
-                    ece_score=c.ece_score,
-                    roc_auc=c.roc_auc,
-                    accuracy=c.accuracy,
-                    sharpe_ratio=c.sharpe_ratio,
-                    psi_score=c.psi_score,
-                    last_close=pred["last_close"],
-                    calibrated_probability=pred["calibrated_probability"],
-                    signal_label=pred["signal_label"],
-                    predicted_high_price=tf["predicted_high_price"],
-                    predicted_low_price=tf["predicted_low_price"],
-                    expected_median_price=tf["expected_median_price"],
-                    promoted_at=c.promoted_at,
-                )
-            )
-        except Exception:
+        if tkr in seen_tickers:
             continue
+        seen_tickers.add(tkr)
+        ex = infer_exchange(tkr)
+        if ex_filter != "ALL" and ex != ex_filter:
+            continue
+        targets.append(
+            {
+                "ticker": tkr,
+                "exchange": ex,
+                "artifact_path": c.artifact_path,
+                "model_version": c.model_version,
+                "model_family": c.model_family,
+                "stage": c.stage,
+                "brier_score": c.brier_score,
+                "ece_score": c.ece_score,
+                "roc_auc": c.roc_auc,
+                "accuracy": c.accuracy,
+                "sharpe_ratio": c.sharpe_ratio,
+                "psi_score": c.psi_score,
+                "promoted_at": c.promoted_at,
+            }
+        )
 
+    targets.sort(key=lambda r: r["ticker"])
+    sig = "|".join(f"{r['ticker']}:{r['model_version']}" for r in targets)
+    cache_key = (ex_filter, sig)
+    now = time.monotonic()
+    with _OVERVIEW_LOCK:
+        cached = _OVERVIEW_CACHE.get(cache_key)
+        if cached is not None and (now - cached[0]) < _OVERVIEW_TTL_SECONDS:
+            return cached[1]
+
+    if not targets:
+        return []
+
+    max_workers = min(4, len(targets))
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        results = list(pool.map(_build_single_overview_item, targets))
+
+    items = [item for item in results if item is not None]
+    with _OVERVIEW_LOCK:
+        _OVERVIEW_CACHE[cache_key] = (time.monotonic(), items)
     return items
 
 
@@ -553,7 +620,7 @@ def llama_status(ollama_url: str | None = None):
 
 
 @router.post("/llama/analyze-graph", response_model=LlamaAnalysisResponse)
-def llama_analyze_graph(req: LlamaAnalysisRequest):
+def llama_analyze_graph(req: LlamaAnalysisRequest, db: Session = Depends(get_db)):
     clean_ticker = normalize_ticker_input(req.ticker)
     pred = generate_live_prediction(clean_ticker)
     bundle = pred["bundle"]
@@ -574,10 +641,25 @@ def llama_analyze_graph(req: LlamaAnalysisRequest):
         news_data=news_data,
         calibrated_prob=pred["calibrated_probability"],
     )
+    global_prod = get_cached_or_disk_global_equity_signal(clean_ticker, horizons=["1D", "5D", "1M", "3M"], db=db)
+    pit_intel = get_symbol_data_intelligence_report(db, symbol=clean_ticker)
     deep_context = {
         "study_50y": {k: v for k, v in study_50y.items() if k != "chart_points"},
         "news_current_affairs": news_data,
         "book_logic": book_logic,
+        "global_equity_production": (
+            {
+                "active_production_snapshot": global_prod.get("active_production_snapshot"),
+                "horizons": global_prod.get("horizons"),
+            }
+            if global_prod
+            else None
+        ),
+        "pit_intelligence": {
+            "data_quality_score": pit_intel.get("data_quality_score"),
+            "fundamentals_status": pit_intel.get("fundamentals", {}).get("provenance_status"),
+            "news_status": pit_intel.get("news_events", {}).get("provenance_status"),
+        },
     }
     telemetry = {
         "brier_score": bundle.metrics["brier_score"],
