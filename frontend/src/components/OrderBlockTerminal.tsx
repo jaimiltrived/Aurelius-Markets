@@ -820,6 +820,9 @@ export const OrderBlockTerminal: React.FC<Props> = ({
     const highlighted = isRowHighlighted(row);
     const isDirectMatch =
       tracedTicker === row.ticker || (hoveredSector && row.sector === hoveredSector);
+    const convPct =
+      row.conviction_pct ??
+      Math.min(99, Math.max(18, Math.round(32 + Math.abs(row.strength_score) * 7.5)));
 
     return (
       <button
@@ -854,12 +857,12 @@ export const OrderBlockTerminal: React.FC<Props> = ({
           </span>
         </div>
 
-        <div className="mt-1 flex items-center justify-between text-[8.5px] text-stone-400 font-mono leading-none">
+        <div className="mt-1 flex items-center justify-between text-[8px] text-stone-300 font-mono leading-none">
           <span>
             {row.currency_symbol}
             {row.last_close.toFixed(0)}
           </span>
-          <span className="inline-flex items-center gap-0.5">
+          <span className="inline-flex items-center gap-0.5 text-stone-400">
             <span>#{row.rank}</span>
             {row.rank_delta > 0 ? (
               <span className="text-emerald-400 inline-flex items-center">
@@ -872,11 +875,29 @@ export const OrderBlockTerminal: React.FC<Props> = ({
                 {Math.abs(row.rank_delta)}
               </span>
             ) : null}
+            <span className={isBull ? 'text-emerald-300 ml-0.5' : 'text-rose-300 ml-0.5'}>
+              {convPct}%
+            </span>
           </span>
         </div>
 
-        <div className="mt-1.5 space-y-[2px]">
-          {bars.slice(-6).map((b, i) => (
+        <div className="mt-1 flex items-center justify-between gap-1">
+          <span
+            className={`inline-block truncate rounded-[2px] border px-1 py-[1px] text-[6.5px] font-mono font-bold uppercase ${
+              isBull
+                ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-200'
+                : 'border-rose-500/30 bg-rose-500/15 text-rose-200'
+            }`}
+          >
+            {row.buildup_tag || (isBull ? 'LONG BUILD-UP' : 'SHORT BUILD-UP')}
+          </span>
+          <span className="text-[7px] font-mono text-stone-400 shrink-0">
+            {row.volume_spike_ratio.toFixed(1)}x
+          </span>
+        </div>
+
+        <div className="mt-1 space-y-[2px]">
+          {bars.slice(-5).map((b, i) => (
             <div key={i} className="h-[2.5px] w-full bg-white/5 overflow-hidden">
               <div
                 style={{ width: `${Math.round(b * 100)}%` }}
@@ -884,6 +905,17 @@ export const OrderBlockTerminal: React.FC<Props> = ({
               />
             </div>
           ))}
+        </div>
+
+        <div className="mt-1 flex items-center justify-between gap-1 border-t border-white/10 pt-1 text-[7.5px] font-mono leading-none">
+          <span className={`truncate ${isBull ? 'text-emerald-300' : 'text-rose-300'}`}>
+            {row.active_ob_low && row.active_ob_high
+              ? `OB ${row.currency_symbol}${row.active_ob_low.toFixed(0)}–${row.active_ob_high.toFixed(0)}`
+              : `S1 ${row.currency_symbol}${row.s1?.toFixed(0) ?? '—'}`}
+          </span>
+          <span className="text-amber-300 shrink-0">
+            {row.risk_reward ? `${row.risk_reward}R` : '—'}
+          </span>
         </div>
       </button>
     );
@@ -895,6 +927,9 @@ export const OrderBlockTerminal: React.FC<Props> = ({
     const highlighted = isRowHighlighted(row);
     const isDirectMatch =
       tracedTicker === row.ticker || (hoveredSector && row.sector === hoveredSector);
+    const convPct =
+      row.conviction_pct ??
+      Math.min(99, Math.max(18, Math.round(32 + Math.abs(row.strength_score) * 7.5)));
 
     return (
       <button
@@ -932,13 +967,18 @@ export const OrderBlockTerminal: React.FC<Props> = ({
             </span>
           </div>
 
-          <div className="mt-1 inline-block rounded-[2px] border border-white/15 bg-black/50 px-1.5 py-0.5 text-[7.5px] font-mono font-bold tracking-wider uppercase text-white">
-            {row.buildup_tag || (isBull ? 'LONG BUILD-UP' : 'SHORT BUILD-UP')}
+          <div className="mt-1 flex items-center justify-between gap-1">
+            <span className="inline-block truncate rounded-[2px] border border-white/15 bg-black/50 px-1.5 py-0.5 text-[7px] font-mono font-bold tracking-wider uppercase text-white">
+              {row.buildup_tag || (isBull ? 'LONG BUILD-UP' : 'SHORT BUILD-UP')}
+            </span>
+            <span className={`text-[8px] font-mono font-bold ${isBull ? 'text-emerald-300' : 'text-rose-300'}`}>
+              {convPct}%
+            </span>
           </div>
         </div>
 
         <div className="my-1.5 space-y-[2.5px]">
-          {bars.slice(-10).map((b, i) => (
+          {bars.slice(-8).map((b, i) => (
             <div key={i} className="h-[3px] w-full bg-white/5">
               <div
                 style={{ width: `${Math.round(b * 100)}%` }}
@@ -948,14 +988,24 @@ export const OrderBlockTerminal: React.FC<Props> = ({
           ))}
         </div>
 
-        <div className="flex items-center justify-between text-[8.5px] font-mono text-stone-300">
-          <span>
-            {row.currency_symbol}
-            {row.last_close.toFixed(1)}
-          </span>
-          <span className="text-stone-400">
-            #{row.rank} · {row.risk_reward ?? '—'}R
-          </span>
+        <div className="space-y-0.5 border-t border-white/10 pt-1 text-[8px] font-mono">
+          <div className="flex items-center justify-between text-stone-300">
+            <span>
+              {row.currency_symbol}
+              {row.last_close.toFixed(1)}
+            </span>
+            <span className="text-amber-300">
+              #{row.rank} · {row.risk_reward ?? '—'}R
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-[7.5px]">
+            <span className={`truncate ${isBull ? 'text-emerald-300' : 'text-rose-300'}`}>
+              {row.active_ob_low && row.active_ob_high
+                ? `OB ${row.currency_symbol}${row.active_ob_low.toFixed(0)}–${row.active_ob_high.toFixed(0)}`
+                : `S1 ${row.currency_symbol}${row.s1?.toFixed(0) ?? '—'}`}
+            </span>
+            <span className="text-stone-400 shrink-0">{row.volume_spike_ratio.toFixed(1)}x</span>
+          </div>
         </div>
       </button>
     );
