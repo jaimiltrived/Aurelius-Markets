@@ -348,3 +348,273 @@ export function App() {
       {/* Top Navigation Masthead */}
       <header className="sticky top-0 z-20 border-b border-[#181d28] bg-[#07090e]/95 backdrop-blur">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+          <div className="flex items-center gap-4 flex-1 min-w-[260px]">
+            <div className="hidden sm:flex items-center gap-2.5 shrink-0">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-500/35 bg-emerald-500/10">
+                <Landmark className="h-4 w-4 text-emerald-400" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h1 className="font-serif text-base font-bold tracking-tight text-[#f5f2eb]">
+                    Aurelius &times; OrderBlock
+                  </h1>
+                  <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-widest text-emerald-300">
+                    v3.3
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Clean Command Search Box with Ctrl K shortcut */}
+            <div ref={searchContainerRef} className="relative flex-1 max-w-md">
+              <form onSubmit={handleSearch} className="flex items-center">
+                <div className="relative flex-1">
+                  <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-500" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={inputTicker}
+                    onFocus={() => setSearchOpen(true)}
+                    onChange={(e) => {
+                      setInputTicker(e.target.value);
+                      setSearchOpen(true);
+                    }}
+                    placeholder="Search stocks (Reliance, Nifty, NVDA)..."
+                    className="w-full rounded-l-lg border border-[#222836] bg-[#0d1118] py-1.5 pl-9 pr-14 text-xs text-[#f5f2eb] placeholder-stone-500 focus:border-emerald-400/60 focus:outline-none"
+                  />
+                  <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-[#2b3244] bg-[#141923] px-1.5 py-0.5 text-[9px] font-mono text-stone-400">
+                    Ctrl K
+                  </kbd>
+                </div>
+                <button
+                  type="submit"
+                  disabled={resolvingSearch}
+                  className="rounded-r-lg border border-l-0 border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50 transition"
+                >
+                  {resolvingSearch ? '...' : 'Go'}
+                </button>
+              </form>
+
+              {searchOpen && searchResults.length > 0 && (
+                <div className="absolute left-0 mt-1.5 w-80 sm:w-96 rounded-xl border border-slate-700/90 bg-slate-900/95 p-1.5 shadow-2xl backdrop-blur z-50">
+                  <div className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-slate-500">
+                    Global &amp; Indian Market Search — Predict Anything
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-800/70">
+                    {searchResults.map((item) => (
+                      <button
+                        key={item.symbol}
+                        type="button"
+                        onClick={() => selectTicker(item.symbol)}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-slate-800/80 transition"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-semibold text-white">{item.symbol}</span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                item.exchange === 'INDIA'
+                                  ? 'bg-amber-500/15 text-amber-300'
+                                  : 'bg-sky-500/15 text-sky-300'
+                              }`}
+                            >
+                              {item.exchange} &middot; {item.currency_symbol}
+                            </span>
+                          </div>
+                          <p className="truncate text-[11px] text-slate-400">{item.name}</p>
+                        </div>
+                        <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-slate-300">
+                          {item.type}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="hidden 2xl:flex items-center gap-0.5 rounded border border-[#1e2432] bg-[#0d1118] p-0.5">
+              {PRESET_TICKERS.map((t) => (
+                <button
+                  key={t.symbol}
+                  onClick={() => {
+                    setInputTicker(t.symbol);
+                    setTicker(t.symbol);
+                  }}
+                  title={t.symbol}
+                  className={`rounded-sm px-2 py-1 text-[10px] font-mono font-medium transition ${
+                    ticker === t.symbol
+                      ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/40'
+                      : 'text-stone-400 hover:text-stone-200 border border-transparent'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              onClick={handleRetrain}
+              disabled={retraining || loading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#252c3b] bg-[#0d1118] px-2.5 py-1.5 text-xs font-medium text-stone-200 hover:border-emerald-500/50 hover:text-emerald-200 disabled:opacity-50 transition"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${retraining ? 'animate-spin' : ''}`} />
+              {retraining ? 'Training...' : 'Retrain'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportMemo}
+              disabled={!prediction}
+              title="Download quantitative Markdown research report"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-40 transition"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Memo
+            </button>
+          </div>
+        </div>
+
+        {/* Classic Editorial Sub-Navigation Tabs */}
+        <div className="mx-auto flex max-w-7xl overflow-x-auto gap-1 px-4 sm:px-6 border-t border-[#1e2028]">
+          <button
+            onClick={() => setActiveTab('overview')}
+            className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs tracking-wide transition ${
+              activeTab === 'overview'
+                ? 'border-amber-400 font-semibold text-amber-200'
+                : 'border-transparent font-medium text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            <Activity className="h-3.5 w-3.5" /> OrderBlock &amp; AI Terminal
+          </button>
+          <button
+            onClick={() => setActiveTab('universal')}
+            className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs tracking-wide transition ${
+              activeTab === 'universal'
+                ? 'border-amber-400 font-semibold text-amber-200'
+                : 'border-transparent font-medium text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            <Globe2 className="h-3.5 w-3.5" /> Universal Multi-Horizon
+          </button>
+          <button
+            onClick={() => setActiveTab('twin')}
+            className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs tracking-wide transition ${
+              activeTab === 'twin'
+                ? 'border-amber-400 font-semibold text-amber-200'
+                : 'border-transparent font-medium text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            <Cpu className="h-3.5 w-3.5" /> Future Simulation
+          </button>
+          <button
+            onClick={() => setActiveTab('backtesting')}
+            className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs tracking-wide transition ${
+              activeTab === 'backtesting'
+                ? 'border-amber-400 font-semibold text-amber-200'
+                : 'border-transparent font-medium text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            <Activity className="h-3.5 w-3.5" /> Backtesting Lab
+          </button>
+          <button
+            onClick={() => setActiveTab('v3')}
+            className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs tracking-wide transition ${
+              activeTab === 'v3'
+                ? 'border-amber-400 font-semibold text-amber-200'
+                : 'border-transparent font-medium text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            <Compass className="h-3.5 w-3.5" /> v3.0 Quant &amp; Risk Lab
+          </button>
+          <button
+            onClick={() => setActiveTab('screener')}
+            className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs tracking-wide transition ${
+              activeTab === 'screener'
+                ? 'border-amber-400 font-semibold text-amber-200'
+                : 'border-transparent font-medium text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            <Flame className="h-3.5 w-3.5" /> Top Trending &amp; Volume
+          </button>
+          <button
+            onClick={() => setActiveTab('deep')}
+            className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs tracking-wide transition ${
+              activeTab === 'deep'
+                ? 'border-amber-400 font-semibold text-amber-200'
+                : 'border-transparent font-medium text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5" /> 50Y Graph, News &amp; Book Logic
+          </button>
+          <button
+            onClick={() => setActiveTab('llama')}
+            className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs tracking-wide transition ${
+              activeTab === 'llama'
+                ? 'border-amber-400 font-semibold text-amber-200'
+                : 'border-transparent font-medium text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            <Bot className="h-3.5 w-3.5" /> Llama Graph Analyst
+          </button>
+          <button
+            onClick={() => setActiveTab('mlops')}
+            className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs tracking-wide transition ${
+              activeTab === 'mlops'
+                ? 'border-amber-400 font-semibold text-amber-200'
+                : 'border-transparent font-medium text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" /> MLOps &amp; Drift Studio
+          </button>
+          <button
+            onClick={() => setActiveTab('observatory')}
+            className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs tracking-wide transition ${
+              activeTab === 'observatory'
+                ? 'border-amber-400 font-semibold text-amber-200'
+                : 'border-transparent font-medium text-stone-400 hover:text-stone-200'
+            }`}
+          >
+            <Database className="h-3.5 w-3.5" /> Data Observatory
+          </button>
+        </div>
+
+        {/* Live Global & Indian Indices Ticker Tape */}
+        {screener && screener.indices_pulse.length > 0 && (
+          <div className="border-t border-[#1c1e26] bg-[#0e1015]/95">
+            <div className="mx-auto flex max-w-7xl items-center gap-4 overflow-x-auto px-4 py-1.5 sm:px-6 text-[11px] font-mono">
+              <span className="shrink-0 uppercase tracking-widest text-[10px] text-amber-400/90 font-semibold">
+                Market Pulse
+              </span>
+              {screener.indices_pulse.map((idx) => (
+                <button
+                  key={idx.ticker}
+                  type="button"
+                  onClick={() => selectTicker(idx.ticker)}
+                  className={`inline-flex shrink-0 items-center gap-2 rounded px-2 py-0.5 transition hover:bg-stone-800/70 ${
+                    ticker === idx.ticker ? 'bg-amber-500/15 text-amber-200' : 'text-stone-300'
+                  }`}
+                >
+                  <span className="font-sans font-medium text-stone-400">{idx.name}</span>
+                  <span>{formatPrice(idx.last_close, idx.ticker, idx.currency_symbol)}</span>
+                  <span className={idx.change_1d_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                    {idx.change_1d_pct >= 0 ? '+' : ''}
+                    {idx.change_1d_pct.toFixed(2)}%
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 space-y-6">
+        {error && (
+          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-300">
+            <strong>Error:</strong> {error}
+          </div>
+        )}
+
