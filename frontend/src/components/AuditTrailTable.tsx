@@ -8,6 +8,16 @@ interface Props {
   settling: boolean;
 }
 
+function formatCutoffDate(ts: string): string {
+  const raw = String(ts || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
+    return raw.slice(0, 10);
+  }
+  const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : `${raw}Z`;
+  const parsed = new Date(normalized);
+  return Number.isNaN(parsed.getTime()) ? raw : parsed.toISOString().slice(0, 10);
+}
+
 export const AuditTrailTable: React.FC<Props> = ({ items, onSettle, settling }) => {
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 shadow-lg">
@@ -50,7 +60,7 @@ export const AuditTrailTable: React.FC<Props> = ({ items, onSettle, settling }) 
               return (
                 <tr key={row.prediction_id} className="hover:bg-slate-800/30">
                   <td className="py-2.5 pr-4 text-slate-300">
-                    {new Date(row.data_cutoff_timestamp).toISOString().slice(0, 10)}
+                    {formatCutoffDate(row.data_cutoff_timestamp)}
                   </td>
                   <td className="py-2.5 pr-4 text-slate-400">{row.model_version}</td>
                   <td className="py-2.5 pr-4 font-sans text-slate-300">{row.regime_state}</td>
