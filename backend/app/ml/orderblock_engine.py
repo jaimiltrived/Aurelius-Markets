@@ -406,3 +406,50 @@ def build_orderblock_terminal_board(
         "sector_flow": sector_flow,
         "bullish_board": bullish_board,
         "bearish_board": bearish_board,
+    }
+
+    with _OB_LOCK:
+        _OB_BOARD_CACHE[cache_key] = {"ts": time.monotonic(), "data": payload}
+    return payload
+
+
+def get_orderblock_chart_detail(ticker: str, days: int = 90) -> Dict[str, Any]:
+    """Return clean OHLCV candlesticks, EMA20, detected SMC Order Block boxes, and liquidity levels."""
+    df, _, snap = fetch_market_data_with_meta(ticker, period="5y", force_refresh=False)
+    if df is None or df.empty:
+        raise ValueError(f"No verified market data found for '{ticker}'.")
+
+    work = df.tail(max(30, min(250, days))).copy()
+    close = work["Close"].astype(float)
+    ema20 = close.ewm(span=20, adjust=False).mean()
+    ob = detect_order_blocks(df, lookback=max(90, days))
+    ccy_code, ccy_sym = infer_currency(ticker)
+
+    candles = [
+        {
+            "date": pd.Timestamp(idx).strftime("%Y-%m-%d"),
+            "open": round(float(row["Open"]), 2),
+            "high": round(float(row["High"]), 2),
+            "low": round(float(row["Low"]), 2),
+            "close": round(float(row["Close"]), 2),
+            "volume": round(float(row["Volume"]), 0),
+            "ema20": round(float(e_val), 2),
+        }
+        for (idx, row), e_val in zip(work.iterrows(), ema20.values)
+    ]
+
+    last_c = candles[-1]["close"]
+    prev_c = candles[-2]["close"] if len(candles) >= 2 else last_c
+    chg_1d = ((last_c / max(1e-6, prev_c)) - 1.0) * 100.0
+
+    return {
+        "ticker": ticker,
+        "exchange": infer_exchange(ticker),
+        "currency_code": ccy_code,
+        "currency_symbol": ccy_sym,
+        "data_source": snap.data_source,
+        "last_close": last_c,
+        "change_1d_pct": round(chg_1d, 2),
+        "candles": candles,
+        **ob,
+    }
