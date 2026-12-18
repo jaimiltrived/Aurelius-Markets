@@ -1403,6 +1403,16 @@ export interface GlobalEquityMonitoringResponse {
   live_brier_score: number | null;
   holdout_primary_accuracy_pct: number | null;
   degradation_alert: boolean;
+  active_production?: {
+    snapshot_id: string;
+    universe_hash: string;
+    model_version: string;
+    horizons: string[];
+    persisted_artifacts_ready: boolean;
+    action: string;
+    promoted_by: string;
+    promoted_at_utc: string;
+  } | null;
   snapshots: Array<{
     snapshot_id: string;
     model_version: string;
@@ -1477,4 +1487,44 @@ export interface SymbolDataIntelligenceResponse {
     source: string;
   }>;
   limitations: string[];
+}
+
+export interface GlobalEquityLLMExplainResponse {
+  symbol: string;
+  mode: string;
+  model_used: string;
+  ollama_connected: boolean;
+  all_numeric_claims_grounded: boolean;
+  unverified_claims_blocked: string[];
+  analysis_markdown: string;
+  llama_status?: {
+    connected: boolean;
+    provider: string;
+    base_url: string;
+    available_models: string[];
+    recommended_model: string;
+  };
+}
+
+export interface AutonomousStatusResponse {
+  enabled: boolean;
+  running: boolean;
+  thread_alive: boolean;
+  interval_minutes: number;
+  max_model_age_hours: number;
+  cycles_completed: number;
+  promoted_count: number;
+  auto_settled_count: number;
+  last_cycle_started_at: string | null;
+  last_cycle_finished_at: string | null;
+  next_scheduled_run_at: string | null;
+  last_status: string;
+  last_actions: string[];
+  last_error: string | null;
+  active_production_snapshot: {
+    snapshot_id?: string;
+    model_version?: string;
+    universe_hash?: string;
+    promoted_at_utc?: string;
+  } | null;
 }
