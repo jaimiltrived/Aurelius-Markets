@@ -80,3 +80,52 @@
   background: #b69440;
 }
 
+/* Neural Network Terminal Canvas & Synaptic Flow Animations */
+.neural-canvas-bg {
+  background-color: #03060b;
+  background-image:
+    radial-gradient(circle at 18% 28%, rgba(16, 185, 129, 0.08), transparent 42%),
+    radial-gradient(circle at 18% 76%, rgba(244, 63, 94, 0.08), transparent 42%),
+    radial-gradient(circle at 72% 50%, rgba(56, 189, 248, 0.045), transparent 48%),
+    radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 22px 22px;
+}
+
+@keyframes neuralStream {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes neuralAmbientStream {
+  from {
+    stroke-dashoffset: 64;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.neural-flow-active {
+  stroke-dasharray: 8 10;
+  animation: neuralStream 0.85s linear infinite;
+}
+
+.neural-flow-ambient {
+  stroke-dasharray: 3 18;
+  animation: neuralAmbientStream 4.5s linear infinite;
+}
+
+.neural-scanlines {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.015) 0px,
+    rgba(255, 255, 255, 0.015) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+}
+
