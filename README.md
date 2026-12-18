@@ -9,7 +9,7 @@
 ![Python](https://img.shields.io/badge/Python-3.13-c9a24b?style=flat-square&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-10b981?style=flat-square&logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React-18%20%2B%20TypeScript-38bdf8?style=flat-square&logo=react&logoColor=white)
-![Verification](https://img.shields.io/badge/Pytest-26%2F26%20Passed-10b981?style=flat-square)
+![Verification](https://img.shields.io/badge/Pytest-27%2F27%20Passed-10b981?style=flat-square)
 ![Migrations](https://img.shields.io/badge/Migrations-0001%E2%80%930008-d4af37?style=flat-square)
 ![Markets](https://img.shields.io/badge/Markets-India%20NSE%2FBSE%20(%E2%82%B9)%20%7C%20Global%20(%24)-10b981?style=flat-square)
 
@@ -55,6 +55,7 @@
 | **06. Evidence AI Analyst & Local LLM** | `ai_analyst.py`, `llama_analyst.py` | Orchestrator linking backed forecasts, Shared Global Equity signals (`[E7]`), PIT data intelligence, risk, Digital Twin, and Data Observatory into local **Ollama (`llama3.2-vision`)** or deterministic synthesis with strict numeric hallucination blocking. |
 | **07. Data Observatory & PIT** | `data_providers.py`, `data_observatory.py`, `pit_intelligence.py` | Multi-provider ingestion (`Yahoo`, `Stooq CSV`, `Frankfurter ECB FX`, `CoinGecko`, `FRED` with BLS `+13d`/first-Friday lag & `ALFRED` vintage labels), TTL-cached parallel cross-asset loading, atomic cache locking, plus PIT Fundamental restatements & News stores. |
 | **08. Autonomous MLOps & Governance** | `autonomous_trainer.py`, `institutional_backtester.py`, `security.py`, `migrations.py` | **Autonomous self-training daemon** (`12s` warmup, configurable cadence) that auto-settles matured audit/universal records, heals drifted watchlist models (`PSI > 0.25`), gates Challenger promotions (`AUTONOMOUS_PROMOTE`), plus event-driven next-open fill backtesting, RBAC (`X-API-Key` + `X-Role`), and reversible migrations (`0001–0008`). |
+| **09. OrderBlock Neural Radar (`v3.3`)** | `orderblock_engine.py`, `OrderBlockTerminal.tsx` | Multi-market Smart Money Concepts (SMC) Order Block scanner (`ATR` displacement, invalidation, BSL/SSL liquidity, `S1–S3`/`R1–R3`, 20D VWAP/EMA-20) paired with a 3-stage Neural Radar UI, cross-stage neon path tracing, unlocked node inspector, and SMC trading journal. |
 
 ---
 
@@ -228,7 +229,7 @@ docker compose up --build
 Every commit passes automated backend regression tests and frontend type/bundle compilation ([mlops-ci.yml](.github/workflows/mlops-ci.yml)):
 
 ```powershell
-# Backend full regression suite (26 tests covering leakage, MLOps & autonomous daemon)
+# Backend full regression suite (27 tests covering leakage, MLOps, autonomous daemon & OrderBlock)
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v
 
@@ -258,7 +259,7 @@ Verified coverage in [test_pipeline.py](backend/tests/test_pipeline.py):
 │   │   ├── core/                    # config, database, migrations (0001-0008), RBAC security
 │   │   ├── ml/                      # equity/global v2.2 engines, autonomous_trainer, llama_analyst, adapters, risk, twin, backtester, observatory, PIT intel
 │   │   └── models/                  # SQLAlchemy ORM ledger/registry/PIT models & Pydantic schemas
-│   ├── tests/test_pipeline.py       # 26 end-to-end leakage, statistical, autonomous MLOps & API tests
+│   ├── tests/test_pipeline.py       # 27 end-to-end leakage, statistical, autonomous MLOps, OrderBlock & API tests
 │   ├── train_all.py                 # US & Indian Champion batch trainer
 │   └── run_backend.py               # FastAPI / Uvicorn launcher
 ├── frontend/
