@@ -13,9 +13,11 @@ from app.ml.data_pipeline import infer_currency
 from app.ml.digital_twin import compare_digital_twin_scenarios, run_historical_crisis_replays, run_portfolio_monte_carlo
 from app.ml.drift import analyze_feature_drift
 from app.ml.features import build_features
+from app.ml.global_equity_engine import get_cached_or_disk_global_equity_signal
 from app.ml.llama_analyst import check_llama_status
 from app.ml.market_intelligence import fetch_50y_history, fetch_news_and_current_affairs
 from app.ml.models import generate_live_prediction
+from app.ml.pit_intelligence import get_symbol_data_intelligence_report
 from app.ml.portfolio_risk import compute_portfolio_risk
 from app.ml.research_lab import build_model_comparison_table, compute_regime_performance_breakdown
 from app.models.db_models import UniversalForecastRecord
@@ -364,6 +366,33 @@ def run_evidence_grounded_research(
         }
     )
 
+    global_signal = get_cached_or_disk_global_equity_signal(clean_ticker, horizons=["1D", "5D", "1M", "3M"], db=db)
+    pit_report = None
+    if db is not None:
+        try:
+            pit_report = get_symbol_data_intelligence_report(db, symbol=clean_ticker, as_of_utc=cutoff_iso)
+        except Exception:
+            pit_report = None
+    if global_signal is not None or pit_report is not None:
+        evidence_citations.append(
+            {
+                "citation_id": "E7",
+                "category": "SHARED_GLOBAL_EQUITY_AND_PIT",
+                "title": f"Production Shared Global Equity & PIT Intelligence ({clean_ticker})",
+                "source_module": "app.ml.global_equity_engine + app.ml.pit_intelligence",
+                "data_source": data_source,
+                "data_cutoff_utc": cutoff_iso,
+                "model_version": (
+                    (global_signal.get("active_production_snapshot") or {}).get("model_version")
+                    if global_signal
+                    else "pit-intel-v1"
+                ),
+                "dataset_hash": pred["dataset_hash"],
+                "is_synthetic": False,
+                "is_stale": False,
+            }
+        )
+
     # Assemble strictly separated grounded statements
     tf = pred["tomorrow_facts"]
     cal_pct = round(pred["calibrated_probability"] * 100.0, 1)
@@ -382,6 +411,10 @@ def run_evidence_grounded_research(
         historical_facts.append(
             f"Observed 2020 COVID replay ({covid_replay['window']['start_date']} to {covid_replay['window']['end_date']}): portfolio cumulative return {covid_replay['cumulative_return_pct']:+.2f}%, max drawdown {covid_replay['max_drawdown_pct']:.2f}% [E5]."
         )
+    if pit_report is not None:
+        historical_facts.append(
+            f"Point-in-Time Data Intelligence ({clean_ticker}): Quality Score {pit_report['data_quality_score']:.1f}/100, PIT Fundamentals visible={pit_report['fundamentals']['records_visible']} ({pit_report['fundamentals']['provenance_status']}), PIT News visible={pit_report['news_events']['events_count']} ({pit_report['news_events']['provenance_status']}) [E7]."
+        )
 
     model_forecasts = [
         f"Signal `{pred['signal_label']}` ({pred['confidence_tier']} confidence): calibrated probability {cal_pct:.1f}% of exceeding the +{pred.get('target_hurdle_pct', 0.05):.2f}% volatility hurdle (sub-hurdle/flat probability {pred.get('prob_below_or_flat', 1 - pred['calibrated_probability'])*100:.1f}%) [E1].",
@@ -391,6 +424,18 @@ def run_evidence_grounded_research(
         else f"OOF validation: Brier {bundle.metrics['brier_score']:.4f}, AUC {bundle.metrics['roc_auc']:.3f}, Accuracy {bundle.metrics['accuracy']*100:.1f}% [E3].",
         f"HMM Regime: `{pred['regime']['label']}` ({pred['regime']['confidence']*100:.1f}% posterior); Anomaly score `{pred['anomaly']['score']:.2f}σ`; Feature Drift PSI `{drift_report['avg_psi']:.3f}` (`{drift_report['overall_status']}`) [E1][E3].",
     ]
+    if global_signal is not None:
+        ge_parts = [
+            f"{hz['horizon_code']}: {hz['direction_signal']} ({hz['calibrated_exceed_hurdle_prob']*100:.1f}%, {hz['expected_return_pct']:+.2f}%)"
+            for hz in global_signal.get("horizons", [])
+            if hz.get("supported")
+        ]
+        if ge_parts:
+            model_forecasts.append(
+                f"Production Shared Global Equity Pool consensus for `{clean_ticker}` ({global_signal.get('instrument', {}).get('exchange_bucket', 'GLOBAL')}): "
+                + "; ".join(ge_parts)
+                + " [E7]."
+            )
 
     simulations = [
         f"Portfolio Risk ({port_risk['base_currency']} base, {port_risk['aligned_sessions']} sessions): 1D Historical VaR(95%) loss {port_risk['summary']['historical_var_95_loss_pct']:.2f}%, CVaR(95%) loss {port_risk['summary']['historical_cvar_95_loss_pct']:.2f}% (Parametric CVaR {port_risk['summary']['parametric_cvar_95_loss_pct']:.2f}%), Annualized Vol {port_risk['summary']['annualized_volatility_pct']:.2f}%, Max DD {port_risk['summary']['max_drawdown_pct']:.2f}% [E4].",
@@ -445,6 +490,8 @@ def run_evidence_grounded_research(
         "news_score": news_data["overall_sentiment_score"],
         "news_count": news_data["headline_count"],
         "eval_stats": eval_stats,
+        "global_equity_production": global_signal,
+        "pit_intelligence": pit_report,
     }
     grounded_nums = collect_grounded_numbers(evidence_payload)
 
