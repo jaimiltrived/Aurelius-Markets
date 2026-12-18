@@ -22,8 +22,10 @@ import {
 } from 'recharts';
 import { api } from '../services/api';
 import type {
+  AutonomousStatusResponse,
   GlobalEquityBenchmarksResponse,
   GlobalEquityForecastResponse,
+  GlobalEquityLLMExplainResponse,
   GlobalEquityMonitoringResponse,
   SymbolDataIntelligenceResponse,
   UniversalAdapterItem,
@@ -68,6 +70,11 @@ export const UniversalPredictorPanel: React.FC<Props> = ({ defaultTicker = 'RELI
   const [benchmarks, setBenchmarks] = useState<GlobalEquityBenchmarksResponse | null>(null);
   const [monitoring, setMonitoring] = useState<GlobalEquityMonitoringResponse | null>(null);
   const [dataIntel, setDataIntel] = useState<SymbolDataIntelligenceResponse | null>(null);
+  const [llmExplain, setLlmExplain] = useState<GlobalEquityLLMExplainResponse | null>(null);
+  const [llmPrompt, setLlmPrompt] = useState('');
+  const [explainingLlm, setExplainingLlm] = useState(false);
+  const [autonomousStatus, setAutonomousStatus] = useState<AutonomousStatusResponse | null>(null);
+  const [runningAutonomous, setRunningAutonomous] = useState(false);
   const [forecast, setForecast] = useState<UniversalForecastResponse | null>(null);
   const [evalStore, setEvalStore] = useState<UniversalEvaluationResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -75,13 +82,13 @@ export const UniversalPredictorPanel: React.FC<Props> = ({ defaultTicker = 'RELI
   const [settling, setSettling] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadData = useCallback(async (sym: string, mode: 'global_equity' | 'multi_asset') => {
+  const loadData = useCallback(async (sym: string, mode: 'global_equity' | 'multi_asset', hList = '1D,5D,1M') => {
     setLoading(true);
     setError(null);
     try {
       if (mode === 'global_equity') {
         const [gf, ev, di] = await Promise.all([
-          api.getGlobalEquityForecast(sym, '1D,5D,1M,3M,6M,1Y'),
+          api.getGlobalEquityForecast(sym, hList),
           api.getUniversalEvaluations(sym),
           api.getSymbolDataIntelligence(sym).catch(() => null),
         ]);
@@ -104,9 +111,28 @@ export const UniversalPredictorPanel: React.FC<Props> = ({ defaultTicker = 'RELI
   }, []);
 
   useEffect(() => {
-    api.getUniversalAdapters().then((res) => setAdapters(res.adapters)).catch(() => {});
-    api.getGlobalEquityBenchmarks('1D,5D,1M,3M').then(setBenchmarks).catch(() => {});
-    api.getGlobalEquityMonitoring().then(setMonitoring).catch(() => {});
+    let cancelled = false;
+    (async () => {
+      try {
+        const bm = await api.getGlobalEquityBenchmarks('1D,5D,1M');
+        if (!cancelled) setBenchmarks(bm);
+        const [ad, mon, autoSt] = await Promise.all([
+          api.getUniversalAdapters().catch(() => null),
+          api.getGlobalEquityMonitoring().catch(() => null),
+          api.getAutonomousStatus().catch(() => null),
+        ]);
+        if (!cancelled) {
+          if (ad) setAdapters(ad.adapters);
+          if (mon) setMonitoring(mon);
+          if (autoSt) setAutonomousStatus(autoSt);
+        }
+      } catch {
+        // handled cleanly
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -123,15 +149,45 @@ export const UniversalPredictorPanel: React.FC<Props> = ({ defaultTicker = 'RELI
     setRetrainingGlobal(true);
     setError(null);
     try {
-      const bm = await api.retrainGlobalEquityEngine('1D,5D,1M,3M');
+      const bm = await api.retrainGlobalEquityEngine('1D,5D,1M');
       setBenchmarks(bm);
       const mon = await api.getGlobalEquityMonitoring();
       setMonitoring(mon);
-      await loadData(symbol, 'global_equity');
+      await loadData(symbol, 'global_equity', '1D,5D,1M');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Shared pool retrain failed');
     } finally {
       setRetrainingGlobal(false);
+    }
+  };
+
+  const handleToggleAutonomous = async () => {
+    if (!autonomousStatus) return;
+    try {
+      const updated = await api.configureAutonomous({ enabled: !autonomousStatus.enabled });
+      setAutonomousStatus(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update autonomous mode');
+    }
+  };
+
+  const handleTriggerAutonomous = async () => {
+    setRunningAutonomous(true);
+    setError(null);
+    try {
+      const res = await api.triggerAutonomousCycle(true, '1D,5D,1M');
+      setAutonomousStatus(res.state);
+      const [bm, mon] = await Promise.all([
+        api.getGlobalEquityBenchmarks('1D,5D,1M').catch(() => null),
+        api.getGlobalEquityMonitoring().catch(() => null),
+      ]);
+      if (bm) setBenchmarks(bm);
+      if (mon) setMonitoring(mon);
+      await loadData(symbol, engineMode, '1D,5D,1M');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Autonomous training cycle failed');
+    } finally {
+      setRunningAutonomous(false);
     }
   };
 
@@ -162,6 +218,20 @@ export const UniversalPredictorPanel: React.FC<Props> = ({ defaultTicker = 'RELI
       setMonitoring(mon);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Rollback failed');
+    }
+  };
+
+  const handleExplainGlobalLLM = async () => {
+    setExplainingLlm(true);
+    setError(null);
+    try {
+      const targetSym = globalForecast?.instrument.symbol || symbol;
+      const res = await api.explainGlobalEquityLocalLLM(targetSym, llmPrompt.trim() || undefined, '1D,5D,1M,3M');
+      setLlmExplain(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Local LLM synthesis failed');
+    } finally {
+      setExplainingLlm(false);
     }
   };
 
@@ -301,6 +371,46 @@ export const UniversalPredictorPanel: React.FC<Props> = ({ defaultTicker = 'RELI
           </div>
         )}
 
+        {/* Autonomous Self-Training & Gated Governance Status Bar */}
+        {autonomousStatus && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-3 text-stone-300">
+              <span className={`inline-flex items-center gap-1.5 font-semibold ${autonomousStatus.enabled ? 'text-emerald-400' : 'text-stone-400'}`}>
+                <span className={`h-2 w-2 rounded-full ${autonomousStatus.running || runningAutonomous ? 'animate-ping bg-amber-400' : autonomousStatus.enabled ? 'bg-emerald-400' : 'bg-stone-500'}`} />
+                AUTONOMOUS ENGINE: {autonomousStatus.running || runningAutonomous ? 'TRAINING...' : autonomousStatus.enabled ? 'ON' : 'PAUSED'}
+              </span>
+              <span className="font-mono text-stone-400">
+                Cycles: <strong className="text-stone-200">{autonomousStatus.cycles_completed}</strong> &bull;
+                Promotions: <strong className="text-stone-200">{autonomousStatus.promoted_count}</strong> &bull;
+                Auto-Settled: <strong className="text-stone-200">{autonomousStatus.auto_settled_count}</strong>
+              </span>
+              {autonomousStatus.active_production_snapshot?.snapshot_id && (
+                <span className="font-mono text-amber-300">
+                  Live Snapshot: {autonomousStatus.active_production_snapshot.snapshot_id.slice(0, 12)}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleToggleAutonomous}
+                className="rounded border border-[#2c303d] bg-[#13151c] px-2.5 py-1 font-medium text-stone-300 hover:border-amber-400 hover:text-amber-200"
+              >
+                {autonomousStatus.enabled ? 'Pause Auto-Train' : 'Enable Auto-Train'}
+              </button>
+              <button
+                type="button"
+                onClick={handleTriggerAutonomous}
+                disabled={runningAutonomous || autonomousStatus.running}
+                className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${runningAutonomous || autonomousStatus.running ? 'animate-spin' : ''}`} />
+                {runningAutonomous || autonomousStatus.running ? 'Running Cycle...' : 'Run Autonomous Cycle'}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Provenance Bar for 7-Asset Mode */}
         {engineMode === 'multi_asset' && forecast && (
           <div className="grid grid-cols-2 gap-3 rounded-lg border border-[#242834] bg-[#0e1015] p-3 text-xs sm:grid-cols-5">
@@ -342,130 +452,6 @@ export const UniversalPredictorPanel: React.FC<Props> = ({ defaultTicker = 'RELI
         <div className="flex items-center gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-300">
           <ShieldAlert className="h-4 w-4 shrink-0" />
           <span>{error}</span>
-          {/* Milestone 14: Feature Ablation, Adaptive Regime Intelligence, Non-Overlapping Horizon & PIT Data Intelligence */}
-          {activeAuditHorizonData?.supported && (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 border-t border-[#22252f] pt-4">
-              {activeAuditHorizonData.feature_ablation && (
-                <div className="rounded-lg border border-[#22252f] bg-[#0e1015] p-3.5 space-y-2">
-                  <div className="flex items-center justify-between gap-2 text-xs font-semibold text-stone-200">
-                    <span>Causal Feature Ablation ({selectedAuditHorizon})</span>
-                    <span className="font-mono text-[10px] text-stone-400">
-                      PIT Fund Cov: {activeAuditHorizonData.feature_ablation.pit_fund_holdout_coverage_pct}% &bull; News:{' '}
-                      {activeAuditHorizonData.feature_ablation.pit_news_holdout_coverage_pct}%
-                    </span>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-[10px] font-mono text-stone-300">
-                      <thead className="border-b border-[#242834] text-stone-500">
-                        <tr>
-                          <th className="py-1 pr-2">Stage</th>
-                          <th className="py-1 pr-2">Feats</th>
-                          <th className="py-1 pr-2">Cov %</th>
-                          <th className="py-1 pr-2">Acc %</th>
-                          <th className="py-1 pr-2">AUC</th>
-                          <th className="py-1">Brier (&Delta;)</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#1a1d26]">
-                        {Object.entries(activeAuditHorizonData.feature_ablation.stages).map(([stName, st]) => (
-                          <tr key={stName}>
-                            <td className="py-1 pr-2 text-stone-200">{stName}</td>
-                            <td className="py-1 pr-2">{st.feature_count}</td>
-                            <td className="py-1 pr-2">{st.coverage_pct}%</td>
-                            <td className="py-1 pr-2">{st.supported ? `${st.directional_accuracy_pct}%` : 'Offline Gap'}</td>
-                            <td className="py-1 pr-2">{st.supported ? st.roc_auc ?? 'N/A' : 'N/A'}</td>
-                            <td className="py-1">
-                              {st.supported ? `${st.brier_score} (${st.brier_delta_vs_tech})` : 'No Fake Fill'}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              <div className="rounded-lg border border-[#22252f] bg-[#0e1015] p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between text-xs font-semibold text-stone-200">
-                  <span>Adaptive Regime &amp; Non-Overlapping Diagnostics ({selectedAuditHorizon})</span>
-                  {activeAuditHorizonData.adaptive_regime_eval && (
-                    <span className="rounded bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] text-amber-300">
-                      Val Winner: {activeAuditHorizonData.adaptive_regime_eval.validation_selected_mode}
-                    </span>
-                  )}
-                </div>
-                {activeAuditHorizonData.non_overlapping_eval?.applicable && (
-                  <div className="rounded border border-[#242834] bg-[#13151c] p-2 text-[11px] font-mono text-stone-300">
-                    <span className="text-amber-300 font-semibold">Non-Overlapping Eval (step={activeAuditHorizonData.non_overlapping_eval.step_sessions}s):</span>{' '}
-                    Acc {activeAuditHorizonData.non_overlapping_eval.directional_accuracy_pct ?? 'N/A'}% &bull; Bal{' '}
-                    {activeAuditHorizonData.non_overlapping_eval.balanced_accuracy_pct ?? 'N/A'}% &bull; Cycles{' '}
-                    {activeAuditHorizonData.non_overlapping_eval.independent_cycles_count} (n={activeAuditHorizonData.non_overlapping_eval.count})
-                  </div>
-                )}
-                {activeAuditHorizonData.per_regime_4state && (
-                  <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
-                    {Object.entries(activeAuditHorizonData.per_regime_4state).map(([r4, m4]) => (
-                      <div key={r4} className="rounded border border-[#242834] bg-[#13151c] px-2 py-1">
-                        <span className="text-stone-400">{r4}:</span>{' '}
-                        <strong className="text-stone-100">{m4.directional_accuracy_pct ?? 'N/A'}%</strong> (n={m4.count})
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {activeAuditHorizonData.adaptive_regime_eval?.yearly_regime_stability && (
-                  <div className="max-h-24 overflow-auto text-[10px] font-mono text-stone-400">
-                    {activeAuditHorizonData.adaptive_regime_eval.yearly_regime_stability.slice(-6).map((yr) => (
-                      <div key={`${yr.split}-${yr.year}`} className="flex justify-between border-b border-[#1a1d26] py-0.5">
-                        <span>{yr.split} ({yr.year})</span>
-                        <span>LowVol: {yr.low_vol_acc_pct ?? 'N/A'}% | HighVol: {yr.high_vol_acc_pct ?? 'N/A'}%</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {dataIntel && (
-            <div className="rounded-lg border border-[#22252f] bg-[#0e1015] p-3.5 space-y-2 border-t">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-stone-200">
-                <span>
-                  Point-in-Time Data Intelligence ({dataIntel.symbol} &bull; {dataIntel.exchange})
-                </span>
-                <span className="font-mono text-[11px] text-amber-300">
-                  Quality Score: {dataIntel.data_quality_score}/100 &bull; PIT Fund: {dataIntel.fundamentals.records_visible} &bull; News:{' '}
-                  {dataIntel.news_events.events_count}
-                </span>
-              </div>
-              {dataIntel.fundamentals.latest_record && (
-                <div className="text-[11px] font-mono text-emerald-300">
-                  Latest Filing ({dataIntel.fundamentals.latest_record.fiscal_period_end}, seq #{dataIntel.fundamentals.latest_record.restatement_seq},{' '}
-                  {dataIntel.fundamentals.latest_record.accounting_standard}): EPS {dataIntel.fundamentals.latest_record.eps ?? 'N/A'} &bull; Surprise{' '}
-                  {dataIntel.fundamentals.latest_record.earnings_surprise_pct ?? 'N/A'}% &bull; Published{' '}
-                  {dataIntel.fundamentals.latest_record.publication_timestamp_utc}
-                </div>
-              )}
-              {dataIntel.news_events.events.length > 0 && (
-                <div className="space-y-1 text-[10px] font-mono text-stone-300">
-                  {dataIntel.news_events.events.slice(0, 3).map((ev) => (
-                    <div key={ev.event_id} className="flex justify-between gap-2 border-b border-[#1a1d26] pb-0.5">
-                      <span>[{ev.event_type}] {ev.headline}</span>
-                      <span className={ev.sentiment_score >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                        {ev.sentiment_score >= 0 ? '+' : ''}{ev.sentiment_score} ({ev.publication_timestamp_utc.slice(0, 10)})
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {dataIntel.limitations.length > 0 && (
-                <div className="space-y-0.5 text-[10px] text-stone-500">
-                  {dataIntel.limitations.map((lim, i) => (
-                    <div key={i}>&bull; {lim}</div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
         </div>
       )}
 
@@ -485,6 +471,40 @@ export const UniversalPredictorPanel: React.FC<Props> = ({ defaultTicker = 'RELI
               Cutoff: {globalForecast.provenance.data_cutoff_utc.slice(0, 16).replace('T', ' ')} UTC
             </span>
           </div>
+
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#242834] bg-[#0e1015] p-2.5">
+            <input
+              type="text"
+              value={llmPrompt}
+              onChange={(e) => setLlmPrompt(e.target.value)}
+              placeholder="Ask Local Ollama LLM about multi-horizon signals, conformal range, or PIT risks..."
+              className="flex-1 min-w-[220px] rounded border border-[#2c303d] bg-[#13151c] px-2.5 py-1.5 text-xs text-stone-200 placeholder:text-stone-500 focus:border-amber-400 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleExplainGlobalLLM}
+              disabled={explainingLlm}
+              className="inline-flex items-center gap-1.5 rounded border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+            >
+              <Cpu className={`h-3.5 w-3.5 ${explainingLlm ? 'animate-spin' : ''}`} />
+              {explainingLlm ? 'Synthesizing...' : 'Explain with Local LLM'}
+            </button>
+          </div>
+
+          {llmExplain && (
+            <div className="rounded-lg border border-amber-500/30 bg-[#0e1015] p-3.5 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                <span className="text-amber-300 font-semibold">
+                  {llmExplain.mode} &bull; Model: {llmExplain.model_used}
+                </span>
+                <span className={llmExplain.all_numeric_claims_grounded ? 'text-emerald-400' : 'text-amber-400'}>
+                  {llmExplain.ollama_connected ? 'Ollama Connected' : 'Offline Fallback'} &bull;{' '}
+                  {llmExplain.all_numeric_claims_grounded ? 'Numeric Claims Verified' : 'Ungrounded Claims Blocked'}
+                </span>
+              </div>
+              <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-stone-300">{llmExplain.analysis_markdown}</pre>
+            </div>
+          )}
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs font-mono">
@@ -1436,6 +1456,18 @@ export const UniversalPredictorPanel: React.FC<Props> = ({ defaultTicker = 'RELI
                   {monitoring.degradation_alert ? 'DEGRADATION_ALERT' : 'NOMINAL'}
                 </p>
               </div>
+            </div>
+          )}
+
+          {monitoring && monitoring.active_production && (
+            <div className="rounded border border-emerald-500/30 bg-emerald-500/5 px-3 py-1.5 text-[11px] font-mono text-emerald-300 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                ACTIVE PRODUCTION: {monitoring.active_production.model_version} ({monitoring.active_production.universe_hash.slice(0, 8)})
+              </span>
+              <span>
+                Horizons: {monitoring.active_production.horizons.join(', ')} &bull; Disk Artifacts:{' '}
+                {monitoring.active_production.persisted_artifacts_ready ? 'READY' : 'RAM ONLY'}
+              </span>
             </div>
           )}
 
