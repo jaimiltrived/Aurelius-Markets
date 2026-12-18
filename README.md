@@ -19,7 +19,7 @@
 
 <br />
 
-[Live Previews](#live-terminal-previews) &nbsp;&bull;&nbsp; [Eight Core Engines](#eight-institutional-engines) &nbsp;&bull;&nbsp; [Empirically Audited Benchmarks](#audited-out-of-sample-benchmarks-milestone-14) &nbsp;&bull;&nbsp; [Architecture](#system-architecture) &nbsp;&bull;&nbsp; [Quick Start](#quick-start) &nbsp;&bull;&nbsp; [API Reference](#api-reference)
+[Live Previews](#live-terminal-previews) &nbsp;&bull;&nbsp; [Nine Core Engines](#nine-institutional-engines) &nbsp;&bull;&nbsp; [Empirically Audited Benchmarks](#audited-out-of-sample-benchmarks-milestone-14) &nbsp;&bull;&nbsp; [Architecture](#system-architecture) &nbsp;&bull;&nbsp; [Quick Start](#quick-start) &nbsp;&bull;&nbsp; [API Reference](#api-reference)
 
 </div>
 
@@ -27,7 +27,15 @@
 
 ## Live Terminal Previews
 
-### 1. Tomorrow Prediction, Quantile Targets & TreeSHAP Diagnostics (`RELIANCE.NS · ₹`)
+### 1. OrderBlock Neural Radar & Cross-Stage Flow Board (`India F&O ₹ · US Equities $`)
+<img src="docs/images/aurelius-orderblock-radar.png" alt="Aurelius Markets OrderBlock Neural Radar Terminal" width="100%" />
+
+- **3-Stage Classic Radar Canvas**: Combines a top impulse seismograph strip, corner-floating **Sector Flow** clusters, a 56-row stippled scanline neural dome with sparkline-driven ridge contours and a crescent spine, a stepped 4-column **Long / Short Build-Up** horizontal-profile matrix, and **`BULL` / `BEAR`** setup cards with live `S1 → Spot → R2` range bars.
+- **100% Visible Nodes, Path Tracing & Unlocked Inspector**: Every scanned equity node is visible and interactive—hovering traces its end-to-end pathway (`Sector → Spine → Matrix Node → Output Card`) with traveling photon pulses, while clicking opens an unlocked `S3–R2` candlestick, `EMA-20`, `VWAP`, and Order Block zone inspector plus the SMC Trade Journal.
+
+<br />
+
+### 2. Tomorrow Prediction, Quantile Targets & TreeSHAP Diagnostics (`RELIANCE.NS · ₹`)
 <img src="docs/images/aurelius-dashboard.png" alt="Aurelius Markets Live Institutional Research Dashboard" width="100%" />
 
 - **Calibrated Signal & Abstention Gate**: Displays calibrated `T+1` probability, ensemble agreement across `XGBoost`, `HistGradientBoosting`, and `PyTorch GRU`, microstructure anomaly z-score, synthetic provenance gating, and automatic `ABSTAIN / LOW EDGE` controls.
@@ -35,7 +43,7 @@
 
 <br />
 
-### 2. Multimodal Graph Analysis & Structural Price Study (`Llama Vision + Quantitative Geometry`)
+### 3. Multimodal Graph Analysis & Structural Price Study (`Llama Vision + Quantitative Geometry`)
 <img src="docs/images/aurelius-graph-analysis.png" alt="Aurelius Markets Live Graph Analysis & Llama Multimodal Study" width="100%" />
 
 - **180-Session Chart & Quantitative Geometry**: Tracks `Close`, `SMA-20`, `SMA-50`, `20D` support/resistance channels, linear price slope, Bollinger bandwidth, and `5d/60d` volume acceleration natively in `₹` or `$`.
@@ -43,7 +51,7 @@
 
 ---
 
-## Eight Institutional Engines
+## Nine Institutional Engines
 
 | Engine | Backend Module | Capabilities & Quantitative Guarantees |
 | :--- | :--- | :--- |
