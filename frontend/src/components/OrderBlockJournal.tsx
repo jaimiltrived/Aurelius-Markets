@@ -148,3 +148,164 @@ export const OrderBlockJournal: React.FC<Props> = ({ activeTicker, auditItems })
       >
         <input
           type="date"
+          value={date}
+          onChange={(e) => setDate(e.target.value)}
+          className="rounded border border-[#262b38] bg-[#11141c] px-2 py-1.5 font-mono text-stone-200"
+        />
+        <input
+          type="text"
+          value={symbol}
+          onChange={(e) => setSymbol(e.target.value.toUpperCase())}
+          placeholder="Symbol"
+          className="rounded border border-[#262b38] bg-[#11141c] px-2 py-1.5 font-mono uppercase text-white"
+        />
+        <select
+          value={side}
+          onChange={(e) => setSide(e.target.value as 'LONG' | 'SHORT')}
+          className="rounded border border-[#262b38] bg-[#11141c] px-2 py-1.5 text-stone-200"
+        >
+          <option value="LONG">LONG</option>
+          <option value="SHORT">SHORT</option>
+        </select>
+        <select
+          value={setup}
+          onChange={(e) => setSetup(e.target.value as JournalTradeEntry['setup'])}
+          className="rounded border border-[#262b38] bg-[#11141c] px-2 py-1.5 text-stone-200"
+        >
+          <option value="BULLISH_OB">Bullish OB</option>
+          <option value="BEARISH_OB">Bearish OB</option>
+          <option value="AI_SIGNAL">Aurelius ML</option>
+          <option value="BREAKOUT">Breakout</option>
+        </select>
+        <input
+          type="number"
+          step="any"
+          value={entryPrice}
+          onChange={(e) => setEntryPrice(e.target.value)}
+          placeholder="Entry"
+          className="rounded border border-[#262b38] bg-[#11141c] px-2 py-1.5 font-mono text-stone-200"
+          required
+        />
+        <input
+          type="number"
+          step="any"
+          value={exitPrice}
+          onChange={(e) => setExitPrice(e.target.value)}
+          placeholder="Exit"
+          className="rounded border border-[#262b38] bg-[#11141c] px-2 py-1.5 font-mono text-stone-200"
+          required
+        />
+        <input
+          type="number"
+          step="1"
+          min="1"
+          value={qty}
+          onChange={(e) => setQty(e.target.value)}
+          placeholder="Qty"
+          className="rounded border border-[#262b38] bg-[#11141c] px-2 py-1.5 font-mono text-stone-200"
+        />
+        <button
+          type="submit"
+          className="inline-flex items-center justify-center gap-1 rounded bg-emerald-500/20 border border-emerald-500/40 px-3 py-1.5 font-semibold text-emerald-200 hover:bg-emerald-500/30 transition"
+        >
+          <Plus className="h-3.5 w-3.5" /> Log
+        </button>
+      </form>
+
+      {/* Calendar Heatmap & Entries Split */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div>
+          <p className="mb-2 text-[11px] font-medium text-stone-400">
+            Session Calendar Heatmap (Logged Trades + {activeTicker} Settled AI Outcomes)
+          </p>
+          {calendarCells.length === 0 ? (
+            <div className="rounded-lg border border-[#1f2430] bg-[#090b10] p-4 text-xs text-stone-500">
+              No settled sessions or logged trades yet.
+            </div>
+          ) : (
+            <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+              {calendarCells.map(([d, st]) => {
+                const positive =
+                  st.trades > 0 ? st.pnl >= 0 : st.auditHits >= st.auditMisses;
+                return (
+                  <div
+                    key={d}
+                    className={`rounded-lg border p-2 text-[10px] font-mono ${
+                      positive
+                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                        : 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+                    }`}
+                  >
+                    <div className="text-stone-400">{d.slice(5)}</div>
+                    {st.trades > 0 && (
+                      <div className="font-bold">
+                        {st.pnl >= 0 ? '+' : ''}
+                        {st.pnl.toFixed(0)} ({st.trades})
+                      </div>
+                    )}
+                    {(st.auditHits > 0 || st.auditMisses > 0) && (
+                      <div className="text-[9px] text-stone-300">
+                        AI {st.auditHits}H/{st.auditMisses}M
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="max-h-48 overflow-y-auto rounded-lg border border-[#1f2430] bg-[#090b10]">
+          {entries.length === 0 ? (
+            <div className="p-4 text-xs text-stone-500">
+              Log any Order Block or Aurelius setup above to track setup-level win rates &amp; P&amp;L.
+            </div>
+          ) : (
+            <table className="w-full text-left text-[11px] font-mono">
+              <thead className="border-b border-[#1d222e] text-stone-400">
+                <tr>
+                  <th className="p-2">Date</th>
+                  <th className="p-2">Symbol</th>
+                  <th className="p-2">Setup</th>
+                  <th className="p-2 text-right">P&amp;L</th>
+                  <th className="p-2 text-right"></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#161a24]">
+                {entries.map((tr) => (
+                  <tr key={tr.id} className="hover:bg-[#131722]">
+                    <td className="p-2 text-stone-400">{tr.date}</td>
+                    <td className="p-2 text-white font-semibold">
+                      {tr.symbol}{' '}
+                      <span className={tr.side === 'LONG' ? 'text-emerald-400' : 'text-rose-400'}>
+                        {tr.side}
+                      </span>
+                    </td>
+                    <td className="p-2 text-amber-200">{tr.setup}</td>
+                    <td
+                      className={`p-2 text-right font-semibold ${
+                        tr.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
+                    >
+                      {tr.pnl >= 0 ? '+' : '-'}
+                      {formatPrice(Math.abs(tr.pnl), tr.symbol)}
+                    </td>
+                    <td className="p-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(tr.id)}
+                        className="text-stone-500 hover:text-rose-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
